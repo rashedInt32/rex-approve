@@ -165,7 +165,7 @@ joined() { # <n>: the command rows of call n, joined back, ␣ read as a space
   answer 0.05 '{"why":"cancelled"}'
   run_hook "$(push)"
   [ "$(spec 1 | jq -r '[.items[] | "\(.id)=\(.detail)"] | join(" ")')" = \
-    'row_0=⌘R allow=⌘Y review=⌘R deny=⌘N deny_why=⌘D goto=⌘G' ]
+    'row_0=null allow=⌘Y review=⌘R deny=⌘N deny_why=⌘D goto=⌘G' ]
 }
 
 @test "deny: with the default message" {

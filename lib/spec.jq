@@ -71,10 +71,10 @@ def edges: sub("^ "; "␣") | sub(" $"; "␣");
             + (if $project != "" then " · " + ($project | shown) else "" end)),
     placeholder: ($in.description // "" | shown | .[0:120]),
     items: (
-      # The command first: a stray Enter only opens it in full.
+      # The command first: a stray Enter only opens it in full. ⌘R belongs to
+      # the Review row alone, so each key shows once.
       ($rows[0:$maxrows] | to_entries
-        | map({id: ("row_" + (.key | tostring)), title: .value, icon: "code"}
-              + (if .key == 0 and $review then {detail: "⌘R"} else {} end)))
+        | map({id: ("row_" + (.key | tostring)), title: .value, icon: "code"}))
       + (if ($rows | length) > $maxrows
          then [{id: "row_more", title: "… more, in the review card or the pane", icon: "code"}]
          else [] end)

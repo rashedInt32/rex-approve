@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3 (2026-12-19)
+
+⌘R shows once, on the Review row. The command row showed it too, so the
+palette listed ⌘R twice. Enter on the command row still opens the review card.
+
 ## 0.1.2 (2026-12-19)
 
 Found by a probe of every kind of ask a real Claude makes.

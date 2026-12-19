@@ -10,7 +10,7 @@ other one closes.
 ```
  Claude wants to use Bash · my-project          Push main branch to origin
  ──────────────────────────────────────────────────────────────────────────
-  git push origin main                                                  ⌘R
+  git push origin main
   Allow              the command above, once                           ⌘Y
   Review in a float… All of it, in monospace, with keys                ⌘R
   Deny               Claude is told no                                 ⌘N
