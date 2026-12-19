@@ -309,7 +309,7 @@ joined() { # <n>: the command rows of call n, joined back, ␣ read as a space
 }
 
 @test "other tools: an edit is never allowed from the palette" {
-  echo '{"records":[{"state":"blocked","kind":"permission","msg":"approve Edit: /x/proj/a.ts"}]}' > "$FAKE_DIR/status.json"
+  echo '{"records":[{"state":"blocked","kind":"permission","msg":"approve Update: /x/proj/a.ts"}]}' > "$FAKE_DIR/status.json"
   answer 0.05 '{"choice":"allow"}'
   run_hook '{"tool_name":"Edit","cwd":"/x/proj","tool_input":{"file_path":"/x/proj/a.ts","old_string":"a","new_string":"b"}}'
   [ "$(decision)" = silent ]
@@ -333,6 +333,20 @@ joined() { # <n>: the command rows of call n, joined back, ␣ read as a space
   answer 0.05 '{"why":"cancelled"}'
   run_hook "$(push)"
   [ "$(jq -r '.msg' "$FAKE_DIR/watch-1.json")" = "$ASK" ]
+}
+
+@test "ask: an edit, which Claude shows as Update, gets a palette" {
+  echo '{"records":[{"state":"blocked","kind":"permission","msg":"approve Update: /x/proj/a.ts"}]}' > "$FAKE_DIR/status.json"
+  answer 0.05 '{"why":"cancelled"}'
+  run_hook '{"tool_name":"Edit","cwd":"/x/proj","tool_input":{"file_path":"/x/proj/a.ts","old_string":"a","new_string":"b"}}'
+  [ "$(jq -r '.msg' "$FAKE_DIR/watch-1.json")" = 'approve Update: /x/proj/a.ts' ]
+}
+
+@test "ask: a shortened message still matches the start of its target" {
+  echo '{"records":[{"state":"blocked","kind":"permission","msg":"approve Update: /x/proj/a-very-long-file-na…"}]}' > "$FAKE_DIR/status.json"
+  answer 0.05 '{"why":"cancelled"}'
+  run_hook '{"tool_name":"Edit","cwd":"/x/proj","tool_input":{"file_path":"/x/proj/a-very-long-file-name-here.ts","old_string":"a","new_string":"b"}}'
+  [ "$(jq -r '.msg' "$FAKE_DIR/watch-1.json")" = 'approve Update: /x/proj/a-very-long-file-na…' ]
 }
 
 @test "ask: a record for this tool is preferred over another agent's" {

@@ -85,20 +85,24 @@ esac
 
 now_ms() { jq -n 'now * 1000 | floor'; }
 
-# The status message Claude shows for this exact request, if it shows it whole.
-exact=$(printf '%s' "$input" | jq -r '"approve " + .tool_name + ": "
-  + (.tool_input | .command // .file_path // .url // "")' 2>/dev/null)
+# What this request acts on: the command, file or URL. Claude's status message
+# ends with it, after a name that isn't always the tool's own: an Edit shows
+# as "approve Update: /path/a.txt".
+target=$(printf '%s' "$input" | jq -r '.tool_input
+  | .command // .file_path // .notebook_path // .url // ""' 2>/dev/null)
 
 # The pane's permission ask for this request, as the JSON string of its status
-# message, such as "approve Bash: git push origin main". Several agents in a
-# pane can ask at once, so the exact message comes first, then one for this
-# tool, then a record with no message. Prints nothing if none: no palette.
+# message. Several agents in a pane can ask at once. In order: a message that
+# ends with this target, one that names this tool, a shortened one that holds
+# the start of this target, then a record with no message. Prints nothing if
+# none: no palette.
 find_ask() {
   "$REX" block call -b "$REX_BLOCK" program_status 2>/dev/null |
-    jq -c --arg tool "$tool" --arg exact "$exact" '
+    jq -c --arg tool "$tool" --arg target "$target" '
       [.records[]? | select(.state == "blocked" and .kind == "permission") | .msg // ""]
-      | map(select(. == $exact))
+      | map(select($target != "" and endswith(": " + $target)))
         + map(select(. == "approve " + $tool or startswith("approve " + $tool + ":")))
+        + map(select($target != "" and startswith("approve ") and contains($target[0:24])))
         + map(select(. == ""))
       | first // empty' 2>/dev/null
 }
