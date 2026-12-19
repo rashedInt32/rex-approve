@@ -1,0 +1,255 @@
+#!/usr/bin/env bash
+# rex-approve: a Claude Code PermissionRequest hook that puts Claude's
+# permission ask in Rex's command palette, in whatever session I'm in, and on
+# my phone.
+#
+# Claude's own dialog stays open in its pane too: the first answer wins. If I
+# answer in the pane, scripts/watch.lua sees Claude's status change and closes
+# the palette. The rows (lib/spec.jq), top to bottom: the command itself
+# (Enter opens the review card), Allow, Review in a float, Deny, Deny with a
+# note, Open in the pane. ⌘Y ⌘R ⌘N ⌘D ⌘G answer in one press (init.lua).
+#
+# The review card (lib/card.py) shows the whole request in a
+# float: the full command, diffs for edits, hidden characters highlighted,
+# keys y/n/d/g/esc.
+#
+# Wired by the Claude Code plugin in this repo, or in ~/.claude/settings.json:
+#   "PermissionRequest": [{ "matcher": "*", "hooks": [{ "type": "command",
+#     "command": "\"$HOME/.config/rex/extensions/rex-approve/hooks/rex-approve\"",
+#     "timeout": 1900 }] }]
+#
+# Safety. Every rule fails toward Claude's normal dialog, never toward allow:
+#   * Any error, timeout, cancel, odd answer or bad setting: print nothing.
+#     Claude keeps its dialog and I answer there.
+#   * The palette offers Allow only for a Bash command that is plain printable
+#     ASCII, doesn't ask to leave the sandbox, and fits in full. Anything else
+#     gets the review card or the pane. An allow the palette didn't offer is
+#     ignored.
+#   * Rows break by estimated width with room to spare, so the palette never
+#     cuts a row with "…". A space at a row's edge shows as ␣, so the rows read
+#     back as exactly the command.
+#   * The first row is the command, not Allow, so a stray Enter opens the
+#     review card. An allow or deny within ARM_MS of the palette opening is
+#     read as a stray key, and the palette asks again.
+#   * The card shows everything, so it may allow any tool's request. It arms
+#     only after my typing pauses, and y waits until all of it has been on
+#     screen.
+#   * The palette only opens while Claude's pane shows this permission ask
+#     (OSC 7501 status: blocked, permission, this message). Headless
+#     `claude -p` runs have no such pane, so they never get one.
+#   * Claude's deny rules still win. A hook can't approve what a deny refuses.
+# Threat model: this guards against mistakes, not against a hostile Claude. A
+# Claude that can run code could rewrite these files, or run
+# `rex do rex_approve_key key=y --origin key` itself.
+#
+# Needs bash 3.2+, jq and Rex's CLI. The review card also needs python3 and
+# Rex for Mac.
+
+set -u
+
+# The palette's font is proportional, so rows are measured in estimated em,
+# not characters. On Rex for Mac 1.0.1 a title row fits about 23.8 em before
+# its "…"; 18 leaves a quarter spare, so no row can hide a tail.
+ROW_EM=${REX_APPROVE_ROW_EM:-18}
+MAXROWS=${REX_APPROVE_MAXROWS:-6}      # longest command shown in full, in rows
+ARM_MS=${REX_APPROVE_ARM_MS:-800}      # faster answers count as a stray key
+PICK_TIMEOUT=${REX_APPROVE_TIMEOUT:-1800}
+BUSY_S=${REX_APPROVE_BUSY_S:-2}        # wait while another palette is open
+
+# Claude reports the ask a few ms before it runs this hook: look this many
+# times, this far apart.
+FIND_TRIES=7
+FIND_GAP_S=0.25
+
+# A setting that isn't a whole number would quietly switch a guard off. Step
+# aside instead.
+for n in "$ROW_EM" "$MAXROWS" "$ARM_MS" "$PICK_TIMEOUT"; do
+  case $n in '' | *[!0-9]*) exit 0 ;; esac
+done
+case $BUSY_S in '' | *[!0-9.]* | *.*.*) exit 0 ;; esac
+WATCH_S=$((PICK_TIMEOUT + 100))           # outlives the palette, not the hook
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+input=$(cat)
+
+[ -n "${REX_BLOCK:-}" ] || exit 0
+command -v jq >/dev/null 2>&1 || exit 0
+REX=$(command -v rex 2>/dev/null || true)
+if [ -z "$REX" ] && [ -x "${REX_BIN_DIR:-}/rex" ]; then REX="$REX_BIN_DIR/rex"; fi
+[ -n "$REX" ] || exit 0
+
+tool=$(printf '%s' "$input" | jq -r '.tool_name // empty' 2>/dev/null) || exit 0
+case "$tool" in
+  '' | AskUserQuestion | ExitPlanMode) exit 0 ;;   # questions, not permissions
+esac
+
+now_ms() { jq -n 'now * 1000 | floor'; }
+
+# The status message Claude shows for this exact request, if it shows it whole.
+exact=$(printf '%s' "$input" | jq -r '"approve " + .tool_name + ": "
+  + (.tool_input | .command // .file_path // .url // "")' 2>/dev/null)
+
+# The pane's permission ask for this request, as the JSON string of its status
+# message, such as "approve Bash: git push origin main". Several agents in a
+# pane can ask at once, so the exact message comes first, then one for this
+# tool, then a record with no message. Prints nothing if none: no palette.
+find_ask() {
+  "$REX" block call -b "$REX_BLOCK" program_status 2>/dev/null |
+    jq -c --arg tool "$tool" --arg exact "$exact" '
+      [.records[]? | select(.state == "blocked" and .kind == "permission") | .msg // ""]
+      | map(select(. == $exact))
+        + map(select(. == "approve " + $tool or startswith("approve " + $tool + ":")))
+        + map(select(. == ""))
+      | first // empty' 2>/dev/null
+}
+
+# Is this same ask still waiting in the pane?
+still_asking() {
+  "$REX" block call -b "$REX_BLOCK" program_status 2>/dev/null |
+    jq -e --argjson msg "$ask" '
+      any(.records[]?; .state == "blocked" and .kind == "permission" and (.msg // "") == $msg)' \
+      >/dev/null 2>&1
+}
+
+ask=$(find_ask)
+tries=1
+while [ -z "$ask" ] && [ "$tries" -lt "$FIND_TRIES" ]; do
+  sleep "$FIND_GAP_S"
+  ask=$(find_ask)
+  tries=$((tries + 1))
+done
+[ -n "$ask" ] || exit 0
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/rex-approve.XXXXXX") || exit 0
+palette_pid='' watcher_pid='' reader_pid='' card_block=''
+cleanup() {
+  [ -n "$palette_pid" ] && kill "$palette_pid" 2>/dev/null
+  [ -n "$watcher_pid" ] && kill "$watcher_pid" 2>/dev/null
+  [ -n "$reader_pid" ] && kill "$reader_pid" 2>/dev/null
+  [ -n "$card_block" ] && "$REX" block close "$card_block" >/dev/null 2>&1
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+trap 'exit 0' TERM INT HUP
+
+pane=$("$REX" block call -b "$REX_BLOCK" title 2>/dev/null | jq -r '.title // empty' 2>/dev/null)
+
+# The review card answers with one JSON line through a FIFO. The hook holds the
+# FIFO open from here on (fd 9), so the card's write never blocks, and the
+# answer waits in the FIFO until the hook reads it.
+review=false
+if command -v python3 >/dev/null 2>&1 && mkfifo "$tmp/answer" && exec 9<>"$tmp/answer" &&
+   printf '%s' "$input" | jq -c --arg pane "$pane" '. + {pane: $pane}' > "$tmp/input.json"; then
+  review=true
+fi
+
+spec_for() { # <retry: true|false>
+  printf '%s' "$input" | jq -c -f "$root/lib/spec.jq" \
+    --arg pane "$pane" --argjson ask "$ask" --argjson em "$ROW_EM" --argjson maxrows "$MAXROWS" \
+    --argjson timeout "$PICK_TIMEOUT" --argjson retry "$1" --argjson review "$review" \
+    --arg card_input "$tmp/input.json" --arg card_fifo "$tmp/answer" 2>/dev/null
+}
+
+# Wait for <pid> to end, with scripts/watch.lua beside it: if the ask ends some
+# other way, the watcher kills <pid>. With [card], closing that card's float
+# ends the wait too.
+wait_watched() { # <pid> [card]
+  jq -cn --arg block "$REX_BLOCK" --argjson pid "$1" --argjson msg "$ask" --arg also "${2:-}" \
+    '{block: $block, pid: $pid, msg: $msg} + (if $also != "" then {also: $also} else {} end)' \
+    > "$tmp/watch.json"
+  "$REX" do "$root/scripts/watch.lua" --args "@$tmp/watch.json" ${2:+--all} --for "${WATCH_S}s" \
+    >/dev/null 2>&1 9>&- &
+  watcher_pid=$!
+  wait "$1" 2>/dev/null
+  kill "$watcher_pid" 2>/dev/null
+  wait "$watcher_pid" 2>/dev/null
+  watcher_pid=''
+}
+
+emit_allow() {
+  jq -n '{hookSpecificOutput: {hookEventName: "PermissionRequest", decision: {behavior: "allow"}}}'
+}
+emit_deny() {
+  jq -n --arg m "$1" \
+    '{hookSpecificOutput: {hookEventName: "PermissionRequest", decision: {behavior: "deny", message: $m}}}'
+}
+show_pane() {
+  "$REX" do "$root/scripts/show-pane.lua" >/dev/null 2>&1 9>&-
+}
+
+# Wait for the open card (block $1) to answer, or for the ask to end some
+# other way, then act on the card's answer.
+await_card() {
+  card_block=$1
+  head -n 1 <&9 > "$tmp/card.json" 2>/dev/null &
+  reader_pid=$!
+  wait_watched "$reader_pid" "$card_block"
+  kill "$reader_pid" 2>/dev/null
+  reader_pid=''
+  "$REX" block close "$card_block" >/dev/null 2>&1   # gone already if the card answered
+  card_block=''
+  case "$(jq -r '.choice // empty' "$tmp/card.json" 2>/dev/null)" in
+    allow) emit_allow ;;
+    deny)
+      msg=$(jq -r '.message // empty' "$tmp/card.json" 2>/dev/null)
+      emit_deny "${msg:-I said no in the Rex review card.}" ;;
+    goto) show_pane ;;
+  esac
+}
+
+# The review card for a row picked with the mouse or Enter. That pick ran
+# outside the app, so it doesn't know my session: scripts/open-card.lua asks
+# the app for a float where I am and starts the card in it.
+review_card() {
+  jq -cn --arg card "$root/lib/card.py" --arg input "$tmp/input.json" \
+    --arg fifo "$tmp/answer" '{card: $card, input: $input, fifo: $fifo}' > "$tmp/open.json"
+  block=$("$REX" do "$root/scripts/open-card.lua" --args "@$tmp/open.json" --all --for 5s \
+            2>/dev/null 9>&- | grep '^{' | tail -1 | jq -r '.block_id // empty' 2>/dev/null)
+  [ -n "$block" ] && await_card "$block"
+}
+
+retry=false
+while still_asking; do
+  spec_for "$retry" > "$tmp/spec.json"
+  [ -s "$tmp/spec.json" ] || exit 0
+  jq -c '{spec: tojson}' "$tmp/spec.json" > "$tmp/args.json" || exit 0
+
+  t0=$(now_ms)
+  "$REX" do rex_approve --args "@$tmp/args.json" --json > "$tmp/out.json" 2>/dev/null 9>&- &
+  palette_pid=$!
+  wait_watched "$palette_pid"
+  palette_pid=''
+  t1=$(now_ms)
+
+  # A card ⌘R opened. Cleanup closes it whatever happens next.
+  card_block=$(jq -r '.card_block // empty' "$tmp/out.json" 2>/dev/null)
+  why=$(jq -r '.why // empty' "$tmp/out.json" 2>/dev/null)
+  choice=$(jq -r '.choice // empty' "$tmp/out.json" 2>/dev/null)
+
+  # Another palette is open, maybe another Claude's. Wait for my turn.
+  if [ "$why" = busy ]; then sleep "$BUSY_S"; continue; fi
+  [ -n "$choice" ] || exit 0
+
+  # An answer needs a real look. Opening a window doesn't. Written to fail
+  # closed: if the clock fails, it asks again.
+  case "$choice" in
+    allow | deny)
+      [ "$((${t1:-0} - ${t0:-0}))" -ge "$ARM_MS" ] || { retry=true; continue; } ;;
+  esac
+
+  case "$choice" in
+    allow)
+      [ "$(jq -r '.allow' "$tmp/spec.json")" = true ] && emit_allow ;;
+    deny)
+      msg=$(jq -r '.message // empty' "$tmp/out.json" 2>/dev/null)
+      emit_deny "${msg:-I said no in the Rex palette.}" ;;
+    review_open)   # ⌘R already opened the card where I am
+      await_card "$card_block" ;;
+    review | row_*)   # the review row, or the command itself: show me all of it
+      if [ "$review" = true ]; then review_card; else show_pane; fi ;;
+    goto)   # ⌘G showed it from inside the app; a picked row needs it done here
+      [ "$(jq -r '.shown // false' "$tmp/out.json")" = true ] || show_pane ;;
+  esac
+  exit 0
+done
+exit 0

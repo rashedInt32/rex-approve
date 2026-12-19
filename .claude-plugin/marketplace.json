@@ -1,0 +1,27 @@
+{
+  "name": "rex-approve",
+  "description": "Answer Claude Code's permission asks from Rex's command palette.",
+  "owner": {
+    "name": "rashed parvez",
+    "url": "https://github.com/rashedInt32"
+  },
+  "plugins": [
+    {
+      "name": "rex-approve",
+      "source": "./",
+      "displayName": "Rex Approve",
+      "description": "Answer Claude Code's permission asks from Rex's command palette, in whatever session you're in. One key allows or denies; a review card shows the whole request first.",
+      "version": "0.1.0",
+      "homepage": "https://github.com/rashedInt32/rex-approve",
+      "repository": "https://github.com/rashedInt32/rex-approve",
+      "license": "MIT",
+      "keywords": [
+        "claude-code",
+        "hooks",
+        "permissions",
+        "rex"
+      ],
+      "category": "productivity"
+    }
+  ]
+}

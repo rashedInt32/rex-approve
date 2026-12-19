@@ -1,0 +1,193 @@
+# rex-approve
+
+When Claude Code needs my permission and I'm in another Rex tab or session, the
+question comes to me. It opens in Rex's command palette wherever I am, and on my
+phone. One key answers it. I don't switch tabs.
+
+Claude's own dialog stays open in its pane too. The first answer wins, and the
+other one closes.
+
+```
+ Claude wants to use Bash · my-project          Push main branch to origin
+ ──────────────────────────────────────────────────────────────────────────
+  git push origin main                                                  ⌘R
+  Allow              the command above, once                           ⌘Y
+  Review in a float… All of it, in monospace, with keys                ⌘R
+  Deny               Claude is told no                                 ⌘N
+  Deny, and tell Claude why…                                           ⌘D
+  Open in the pane   API REFACTOR                                      ⌘G
+```
+
+For anything long, multi-line, or a file edit, the review card shows the whole
+request in a float: the full command, or the diff of an edit, with hidden
+characters highlighted.
+
+## Keys
+
+In the palette:
+
+| Key | Does |
+| --- | --- |
+| ⌘Y | Allow, once. If the palette can't offer Allow, it opens the review card |
+| ⌘N | Deny |
+| ⌘D | Deny, and type a note for Claude |
+| ⌘R | Open the review card here |
+| ⌘G | Go to Claude's pane |
+| Enter on the command | Open the review card |
+| Esc | Not now. The dialog stays in Claude's pane |
+
+Plain letters can't work in the palette, because its search field takes them.
+
+In the review card: `y` allow, `n` deny, `d` deny with a note, `g` go to the
+pane, `esc` later. `j`, `k` and space scroll.
+
+## Install
+
+It needs:
+
+- Rex for Mac 1.0.1 or later
+- Claude Code 2.1.322 or later, which reports its status to Rex (OSC 7501) and
+  has PermissionRequest hooks
+- `jq`
+- `python3`, for the review card only. Without it the palette still works.
+
+1. Put the extension where Rex looks for extensions:
+
+   ```sh
+   git clone https://github.com/rashedInt32/rex-approve ~/.config/rex/extensions/rex-approve
+   ```
+
+   Add one line to `~/.config/rex/init.lua`, then run `rex config reload`:
+
+   ```lua
+   require("extensions.rex-approve")
+   ```
+
+   `rex do rex_approve_check` says where it was loaded from, and whether it
+   found the review card.
+
+2. Give Claude Code the hook. Either install the plugin:
+
+   ```sh
+   claude plugin marketplace add rashedInt32/rex-approve
+   claude plugin install rex-approve@rex-approve
+   ```
+
+   or add it to `~/.claude/settings.json` yourself:
+
+   ```json
+   "hooks": {
+     "PermissionRequest": [{
+       "matcher": "*",
+       "hooks": [{
+         "type": "command",
+         "command": "\"$HOME/.config/rex/extensions/rex-approve/hooks/rex-approve\"",
+         "timeout": 1900
+       }]
+     }]
+   }
+   ```
+
+Claude Code reads hooks when a session starts, so restart open sessions.
+
+The plugin and the Rex extension are two copies of the same code: the plugin
+runs the hook, and Rex runs the extension. Update both together. If they ever
+disagree on the palette format, the palette refuses the request and Claude
+asks in its pane as usual.
+
+## What it will and won't do
+
+It never says yes on its own. Anything odd, an error, a timeout, or Esc leaves
+the answer to Claude's dialog.
+
+- **Allow from the palette is only for what I can read in full.** That means a
+  Bash command in plain printable ASCII, short enough to show in a few rows,
+  that doesn't ask to leave the sandbox. Newlines, escape codes, bidi marks, lookalike
+  characters, file edits and long commands get the review card instead.
+- **Rows never cut text off.** The palette's font is proportional, so rows are
+  measured by estimated width with room to spare. A space at the edge of a row
+  shows as `␣`, so the rows read back as exactly the command.
+- **A stray key doesn't answer.**
+  - The first row is the command, not Allow, so a stray Enter only opens the
+    review card.
+  - An Allow or Deny in the first 0.8 s asks again.
+  - The review card waits until my typing pauses, and `y` waits until the whole
+    request has been on screen.
+- **It answers only the ask it showed.** If I answer in Claude's pane, the
+  palette or card closes at once. With several agents in one pane, it tracks
+  this ask by its status message.
+- **Claude's deny rules still win.** A hook can't approve what a deny rule
+  refuses.
+- **Headless `claude -p` runs never get a palette.** They have no pane that
+  shows an ask.
+
+Read it as a guard against mistakes, not a sandbox. A Claude that can run code
+could also rewrite these files.
+
+## Settings
+
+Use ⌃ instead of ⌘ for the palette keys:
+
+```lua
+require("extensions.rex-approve").setup({ modifier = "ctrl" })
+```
+
+The hook reads these from its environment. Each must be a whole number, except
+`REX_APPROVE_BUSY_S`. Any other value turns the hook off, so Claude asks in
+its pane as usual.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `REX_APPROVE_ARM_MS` | 800 | An Allow or Deny faster than this asks again |
+| `REX_APPROVE_ROW_EM` | 18 | Palette row width, in estimated em |
+| `REX_APPROVE_MAXROWS` | 6 | Longest command the palette may allow, in rows |
+| `REX_APPROVE_TIMEOUT` | 1800 | Seconds the palette waits. Keep it under the hook's own timeout (1900) |
+| `REX_APPROVE_BUSY_S` | 2 | Wait between tries while another palette is open |
+
+## Limits
+
+Rex doesn't say which session the app is showing. So each way into the review
+card finds me differently:
+
+- **⌘R runs inside the app.** The app knows my session, and the card opens
+  there with the keyboard.
+- **A review row picked with Enter or the mouse runs outside the app.** It asks
+  the app for a New Floating Pane, which opens where I am, and starts the card
+  in it. The pane's shell shows for about 0.2 s first.
+- **"Open in the pane" picked with Enter or the mouse** may not switch
+  sessions in Rex for Mac 1.0.1. ⌘G always does.
+
+The review card is Mac only. A review picked on the phone opens on the Mac.
+
+One Claude palette shows at a time. Others wait their turn.
+
+## How it works
+
+| File | Role |
+| --- | --- |
+| `hooks/rex-approve` | The Claude Code PermissionRequest hook. Checks that Claude's pane shows this ask, waits for the first answer, prints the decision. |
+| `lib/spec.jq` | The palette rows for one ask, and what the hook may accept back. |
+| `init.lua` | The Rex side: `rex_approve` shows the palette, `rex_approve_key` takes the ⌘ keys, `rex_approve_check` checks the install. |
+| `scripts/watch.lua` | Closes the palette or card when the ask ends in Claude's pane. Event driven, no polling. |
+| `scripts/open-card.lua` | Opens the review card for a row picked outside the app. |
+| `scripts/show-pane.lua` | Shows Claude's pane, for a row picked outside the app. |
+| `lib/card.py` | The review card. |
+
+It costs nothing between asks: no daemon, no polling. During an ask, the palette
+opens about 150 ms after Claude asks.
+
+## Tests
+
+```sh
+bats tests/
+```
+
+That needs `bats`, `jq`, `lua`, `perl` and `python3`. The suites cover:
+
+- the hook's decisions, against a fake `rex`
+- the Lua actions, against a fake Rex
+- the review card's rendering and keys, in a real pseudo-terminal
+
+## License
+
+MIT

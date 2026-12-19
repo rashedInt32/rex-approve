@@ -1,0 +1,36 @@
+#!/usr/bin/env bats
+#
+# Tests for the extension's Lua actions (init.lua), run against a fake Rex by
+# tests/actions_test.lua. The ones that matter most: a key's choice counts
+# only for the palette close it caused, so Esc or a timeout never becomes an
+# allow, and keys count only while Claude's pane still shows the ask.
+#
+# Run: bats tests/actions.bats    (needs lua)
+
+setup() { cd "$BATS_TEST_DIRNAME/.."; }
+case_() { run lua tests/actions_test.lua "$1"; [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }; }
+
+@test "a picked row is returned"                          { case_ a_picked_row_is_returned; }
+@test "⌘Y answers allow"                                  { case_ cmd_y_answers_allow; }
+@test "a key from a script is ignored"                    { case_ a_key_from_a_script_is_ignored; }
+@test "a later Esc is not the key"                        { case_ a_later_esc_is_not_the_key; }
+@test "a timeout is not the key"                          { case_ a_timeout_is_not_the_key; }
+@test "the first key wins"                                { case_ the_first_key_wins; }
+@test "a key with no ask open does nothing"               { case_ a_key_with_no_ask_open_does_nothing; }
+@test "⌘R opens the card where I am"                      { case_ cmd_r_opens_the_card_where_i_am; }
+@test "⌘R refuses files that are not the hook's"          { case_ cmd_r_refuses_files_that_are_not_the_hooks; }
+@test "⌘Y without allow reviews instead"                  { case_ cmd_y_without_allow_reviews_instead; }
+@test "⌘R without a card does nothing"                    { case_ cmd_r_without_a_card_does_nothing; }
+@test "⌘G shows Claude's pane from inside the app"        { case_ cmd_g_shows_claudes_pane_from_inside_the_app; }
+@test "a picked goto row is left to the hook"             { case_ a_picked_goto_row_is_left_to_the_hook; }
+@test "a killed palette does not keep the keys"           { case_ a_killed_palette_does_not_keep_the_keys; }
+@test "a late palette does not clear a newer one"         { case_ a_late_palette_does_not_clear_a_newer_one; }
+@test "a spec from another version is refused"            { case_ a_spec_from_another_version_is_refused; }
+@test "a card block is always returned"                   { case_ a_card_block_is_always_returned; }
+@test "busy keeps the keys on the open palette"           { case_ busy_keeps_the_keys_on_the_open_palette; }
+@test "deny with a note"                                  { case_ deny_with_a_note; }
+@test "deny with a note, then Esc"                        { case_ deny_with_a_note_then_esc; }
+@test "a bad spec is refused"                             { case_ a_bad_spec_is_refused; }
+@test "keys are bound with ⌘"                             { case_ keys_are_bound_with_cmd; }
+@test "setup moves the keys to ⌃"                         { case_ setup_moves_the_keys_to_ctrl; }
+@test "it finds its own folder and card"                  { case_ it_finds_its_own_folder; }
