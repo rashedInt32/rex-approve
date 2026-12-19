@@ -55,6 +55,7 @@ MAXROWS=${REX_APPROVE_MAXROWS:-6}      # longest command shown in full, in rows
 ARM_MS=${REX_APPROVE_ARM_MS:-800}      # faster answers count as a stray key
 PICK_TIMEOUT=${REX_APPROVE_TIMEOUT:-1800}
 BUSY_S=${REX_APPROVE_BUSY_S:-2}        # wait while another palette is open
+PALETTE_CLOSE_S=0.3                       # how long the palette takes to close
 
 # Claude shows a main agent's ask in its pane a few ms before it runs this
 # hook. Look twice, this far apart, in case it is a moment late.
@@ -256,6 +257,9 @@ await_card() {
 # outside the app, so it doesn't know my session: scripts/open-card.lua asks
 # the app for a float where I am and starts the card in it.
 review_card() {
+  # Let the palette finish closing first: as it closes, the app gives the
+  # keyboard back to the pane I was in, and a float opened before that loses it.
+  sleep "$PALETTE_CLOSE_S"
   jq -cn --arg card "$root/lib/card.py" --arg input "$tmp/input.json" \
     --arg fifo "$tmp/answer" '{card: $card, input: $input, fifo: $fifo}' > "$tmp/open.json"
   block=$("$REX" do "$root/scripts/open-card.lua" --args "@$tmp/open.json" --all --for 5s \

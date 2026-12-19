@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.4 (2026-12-19)
+
+The review card gets the keyboard when I open it with Enter on its row, as it
+already did with ⌘R. As the palette closes, Rex gives the keyboard back to the
+pane I was in. The hook now waits for the palette to finish closing before it
+opens the card, then has the app select the session again.
+
 ## 0.1.3 (2026-12-19)
 
 ⌘R shows once, on the Review row. The command row showed it too, so the

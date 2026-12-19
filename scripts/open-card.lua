@@ -59,6 +59,10 @@ rex.on("block_created", function(ctx, ev)
     .. " " .. quote(args.fifo) .. "\r"
   rex.call("block.method", { session_id = ctx.session_id, block_id = ev.block_id,
     method = "write", args = { data = line } })
+  -- Selecting the session again makes the app give its focused pane, the
+  -- float, the keyboard. ⌘R does the same from inside the app.
+  rex.call("client.perform", { client_id = mac, action = "session.select",
+    args = { session_id = ctx.session_id } })
   print(rex.json.encode({ session_id = ctx.session_id, block_id = ev.block_id }))
   rex.stop(0)
 end)
