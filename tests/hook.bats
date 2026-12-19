@@ -30,6 +30,7 @@ setup() {
   #   card_fails     the float can't open
   #   pane_answers   the watcher sees the ask end in the pane, and kills its pid
   #   pane_answers_card   the same, only for the watcher beside a card
+  #   view.json      the session that holds Claude's pane (see looking)
   cat > "$FAKE_DIR/bin/rex" <<'FAKE'
 #!/usr/bin/env bash
 d="$FAKE_DIR"
@@ -40,6 +41,7 @@ card_answers() { # <fifo>: the card writes its answer, as the real one would
   ( sleep 0.2; cat "$d/card_answer" > "$1" ) >/dev/null 2>&1 &
 }
 case "$1 $2" in
+  "session inspect") cat "$d/view.json" 2>/dev/null ;;
   "block call")
     case "$*" in
       *program_status*)
@@ -84,6 +86,25 @@ case "$1 $2" in
 esac
 FAKE
   chmod +x "$FAKE_DIR/bin/rex"
+  # The Mac, faked: the frontmost app, and the Rex app's preferences. Another
+  # app is in front unless a test says otherwise (see looking), so the hook
+  # never reads this machine's real state.
+  cat > "$FAKE_DIR/bin/lsappinfo" <<'FAKE'
+#!/usr/bin/env bash
+case "$1" in
+  front) echo 'ASN:0x0-0x1' ;;
+  info)  printf '"CFBundleIdentifier"="%s"\n' "$(cat "$FAKE_DIR/front" 2>/dev/null || echo com.apple.finder)" ;;
+esac
+FAKE
+  cat > "$FAKE_DIR/bin/defaults" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FAKE_DIR/defaults_calls"
+cat "$FAKE_DIR/prefs" 2>/dev/null
+FAKE
+  # The real plutil pulls one value out of the exported preferences. The fake
+  # defaults prints that value alone, so this one passes it on.
+  printf '#!/usr/bin/env bash\ncat\n' > "$FAKE_DIR/bin/plutil"
+  chmod +x "$FAKE_DIR/bin/lsappinfo" "$FAKE_DIR/bin/defaults" "$FAKE_DIR/bin/plutil"
   touch "$FAKE_DIR/asking"
   # The pane's Claude is this test's own process: an ancestor of the hook, as
   # Claude is in real use. ($$, not $BASHPID: bats may run on bash 3.2.)
@@ -102,6 +123,22 @@ answer() {
   printf '%s\n' "$2" >> "$FAKE_DIR/results"
 }
 card() { printf '%s\n' "$1" > "$FAKE_DIR/card_answer"; }
+
+# looking: I'm looking at Claude's pane. Rex is in front, the app shows the
+# pane's session, and the pane is the focused one in the active tab. A test
+# then breaks one of the three.
+looking() {
+  echo com.superlogical.rex > "$FAKE_DIR/front"
+  shows session:mine
+  view window:w block:test
+}
+shows() { printf '{"sessionID":"%s"}' "$1" | base64 > "$FAKE_DIR/prefs"; }
+view() { # <active window> <focused pane of window:w>
+  jq -cn --arg a "$1" --arg b "$2" '{session_id: "session:mine", active_window_id: $a,
+    windows: [{window_id: "window:w", focused_block_id: $b},
+              {window_id: "window:other", focused_block_id: "block:elsewhere"}]}' > "$FAKE_DIR/view.json"
+}
+palettes() { cat "$FAKE_DIR/n" 2>/dev/null || echo 0; }   # how many palettes opened
 
 # run_hook <input-json> [env...]: run the hook with the fake rex
 run_hook() {
@@ -698,4 +735,116 @@ leftovers() { # <n>: processes still naming call n's temp folder
   card '{"choice":"deny"}'
   run_hook "$(push)"
   [ -z "$(leftovers 1)" ]
+}
+
+# --------------------------------------------------------------------------
+# No palette over the pane I'm looking at.
+# --------------------------------------------------------------------------
+
+@test "active: no palette while I'm looking at Claude's pane" {
+  looking
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(decision)" = silent ]
+  [ "$(palettes)" = 0 ]
+}
+
+@test "active: a subagent's ask steps aside too, so Claude's dialog shows it" {
+  looking
+  rm "$FAKE_DIR/asking"
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push | jq -c '. + {agent_id: "a1", agent_type: "Explore"}')"
+  [ "$(decision)" = silent ]
+  [ "$(palettes)" = 0 ]
+}
+
+@test "active: another app in front gets the palette" {
+  looking
+  echo com.google.Chrome > "$FAKE_DIR/front"
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(decision)" = allow ]
+}
+
+@test "active: another session on screen gets the palette" {
+  looking
+  shows session:other
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(decision)" = allow ]
+}
+
+@test "active: another pane focused in the tab gets the palette" {
+  looking
+  view window:w block:beside
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(decision)" = allow ]
+}
+
+@test "active: Claude's tab not the active one gets the palette" {
+  looking
+  view window:other block:test
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(decision)" = allow ]
+}
+
+@test "active: a preference that can't be read gets the palette" {
+  looking
+  echo 'not base64 json' > "$FAKE_DIR/prefs"
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(decision)" = allow ]
+  rm "$FAKE_DIR/prefs" "$FAKE_DIR/n" "$FAKE_DIR/results" "$FAKE_DIR/delays"
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(decision)" = allow ]
+}
+
+@test "active: a session Rex can't describe gets the palette" {
+  looking
+  rm "$FAKE_DIR/view.json"
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(decision)" = allow ]
+}
+
+@test "active: a preview build of the app counts, and its own preferences are read" {
+  looking
+  echo com.superlogical.rex.preview > "$FAKE_DIR/front"
+  run_hook "$(push)"
+  [ "$(decision)" = silent ]
+  grep -q '^export com.superlogical.rex.preview -$' "$FAKE_DIR/defaults_calls"
+}
+
+@test "active: an app that only starts like Rex's name is not Rex" {
+  looking
+  echo 'com.superlogical.rex; rm -rf x' > "$FAKE_DIR/front"
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(decision)" = allow ]
+  [ ! -e "$FAKE_DIR/defaults_calls" ]
+}
+
+@test "active: REX_APPROVE_ACTIVE=1 keeps the palette over Claude's pane" {
+  looking
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)" REX_APPROVE_ACTIVE=1
+  [ "$(decision)" = allow ]
+}
+
+@test "active: a bad REX_APPROVE_ACTIVE turns the hook off" {
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)" REX_APPROVE_ACTIVE=yes
+  [ "$(decision)" = silent ]
+  [ "$(palettes)" = 0 ]
+}
+
+@test "active: a headless claude -p is still refused first, whatever is on screen" {
+  looking
+  echo 1 > "$FAKE_DIR/owner"
+  run_hook "$(push)"
+  [ "$(decision)" = silent ]
+  [ ! -e "$FAKE_DIR/defaults_calls" ]
 }

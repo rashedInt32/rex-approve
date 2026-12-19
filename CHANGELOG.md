@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.5 (2026-12-19)
+
+No palette opens while I'm looking at Claude's pane: its dialog is already in
+front of me. The hook steps aside when Rex is the frontmost app, the app
+shows the pane's session, and the pane is the focused one in the active tab.
+
+Rex has no API for the session the app shows. The hook reads it from the Mac
+app's preferences, `Workspace.lastFocusedSession`. If that can't be read, the
+palette opens as before. `REX_APPROVE_ACTIVE=1` brings the old behaviour back.
+
 ## 0.1.4 (2026-12-19)
 
 The review card gets the keyboard when I open it with Enter on its row, as it

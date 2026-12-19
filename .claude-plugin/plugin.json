@@ -2,7 +2,7 @@
   "name": "rex-approve",
   "displayName": "Rex Approve",
   "description": "Answer Claude Code's permission asks from Rex's command palette, in whatever session you're in. One key allows or denies; a review card shows the whole request first.",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "author": {
     "name": "rashed parvez"
   },

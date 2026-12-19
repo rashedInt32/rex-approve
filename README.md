@@ -7,6 +7,9 @@ phone. One key answers it. I don't switch tabs.
 Claude's own dialog stays open in its pane too. The first answer wins, and the
 other one closes.
 
+When I'm already looking at Claude's pane, no palette opens. The dialog is
+right there.
+
 ```
  Claude wants to use Bash · my-project          Push main branch to origin
  ──────────────────────────────────────────────────────────────────────────
@@ -117,6 +120,14 @@ the answer to Claude's dialog.
   palette or card closes at once. With several agents in one pane, it tracks
   the ask that names this command, file or URL, never Claude's name for the
   tool, which Claude chooses freely.
+- **No palette over the pane I'm looking at.** The hook steps aside when all
+  three hold:
+  - Rex is the frontmost app on this Mac.
+  - The app shows the session that holds Claude's pane.
+  - That pane is the focused one in the session's active tab.
+
+  It checks once, when Claude asks. If I then switch away, the ask stays in
+  the pane.
 - **Subagents' asks get a palette too.** Claude shows a subagent's ask in its
   pane only after the hook steps aside. So the palette opens at once and says
   which agent asks, and Esc hands it to Claude's dialog.
@@ -137,8 +148,8 @@ require("extensions.rex-approve").setup({ modifier = "ctrl" })
 ```
 
 The hook reads these from its environment. Each must be a whole number, except
-`REX_APPROVE_BUSY_S`. Any other value turns the hook off, so Claude asks in
-its pane as usual.
+`REX_APPROVE_BUSY_S`, and `REX_APPROVE_ACTIVE` is 0 or 1. Any other value
+turns the hook off, so Claude asks in its pane as usual.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -147,6 +158,7 @@ its pane as usual.
 | `REX_APPROVE_MAXROWS` | 6 | Longest command the palette may allow, in rows |
 | `REX_APPROVE_TIMEOUT` | 1800 | Seconds the palette waits. Keep it under the hook's own timeout (1900) |
 | `REX_APPROVE_BUSY_S` | 2 | Wait between tries while another palette is open |
+| `REX_APPROVE_ACTIVE` | 0 | 1 opens the palette even over the pane I'm looking at |
 
 ## Limits
 
@@ -161,6 +173,16 @@ card finds me differently:
 - **"Open in the pane" picked with Enter or the mouse** may not switch
   sessions in Rex for Mac 1.0.1. ⌘G always does.
 
+The same gap shapes the check for the pane I'm looking at. The Mac app keeps
+the session it shows in its preferences, as `Workspace.lastFocusedSession`,
+and the hook reads it from there. That key is not a documented API. If a
+later Rex drops it, or the hook runs on another machine than the app, the
+palette opens over Claude's pane again, as it did before 0.1.5.
+
+The check can't tell that I've left the Mac. If Claude's pane is on screen
+with Rex in front and I walk away, the phone gets no palette. Set
+`REX_APPROVE_ACTIVE=1` to get one every time.
+
 The review card is Mac only. A review picked on the phone opens on the Mac.
 
 One Claude palette shows at a time. Others wait their turn.
@@ -169,7 +191,7 @@ One Claude palette shows at a time. Others wait their turn.
 
 | File | Role |
 | --- | --- |
-| `hooks/rex-approve` | The Claude Code PermissionRequest hook. Checks that Claude's pane shows this ask, waits for the first answer, prints the decision. |
+| `hooks/rex-approve` | The Claude Code PermissionRequest hook. Steps aside if I'm looking at Claude's pane. Else checks that the pane shows this ask, waits for the first answer, prints the decision. |
 | `lib/spec.jq` | The palette rows for one ask, and what the hook may accept back. |
 | `init.lua` | The Rex side: `rex_approve` shows the palette, `rex_approve_key` takes the ⌘ keys, `rex_approve_check` checks the install. |
 | `scripts/watch.lua` | Closes the palette or card when the ask ends in Claude's pane. Event driven, no polling. |

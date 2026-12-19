@@ -38,6 +38,8 @@
 #     (OSC 7501 status: blocked, permission, this message). Headless
 #     `claude -p` runs have no such pane, so they never get one.
 #   * Claude's deny rules still win. A hook can't approve what a deny refuses.
+#   * While I'm looking at Claude's pane, there is no palette: the dialog is
+#     already in front of me. The hook prints nothing and Claude asks there.
 # Threat model: this guards against mistakes, not against a hostile Claude. A
 # Claude that can run code could rewrite these files, or run
 # `rex do rex_approve_key key=y --origin key` itself.
@@ -55,6 +57,7 @@ MAXROWS=${REX_APPROVE_MAXROWS:-6}      # longest command shown in full, in rows
 ARM_MS=${REX_APPROVE_ARM_MS:-800}      # faster answers count as a stray key
 PICK_TIMEOUT=${REX_APPROVE_TIMEOUT:-1800}
 BUSY_S=${REX_APPROVE_BUSY_S:-2}        # wait while another palette is open
+SHOW_ACTIVE=${REX_APPROVE_ACTIVE:-0}      # 1: a palette even over Claude's own pane
 PALETTE_CLOSE_S=0.3                       # how long the palette takes to close
 
 # Claude shows a main agent's ask in its pane a few ms before it runs this
@@ -67,6 +70,7 @@ for n in "$ROW_EM" "$MAXROWS" "$ARM_MS" "$PICK_TIMEOUT"; do
   case $n in '' | *[!0-9]*) exit 0 ;; esac
 done
 case $BUSY_S in '' | *[!0-9.]* | *.*.*) exit 0 ;; esac
+case $SHOW_ACTIVE in 0 | 1) ;; *) exit 0 ;; esac
 WATCH_S=$((PICK_TIMEOUT + 100))           # outlives the palette, not the hook
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -138,8 +142,34 @@ own_pane() { # <status-json>
   return 1
 }
 
+# Am I looking at Claude's pane? Then its dialog is already in front of me,
+# and a palette over it only gets in the way. All three must hold:
+#   * Rex is the frontmost app on this Mac.
+#   * The app shows the session that holds Claude's pane. Rex has no API for
+#     that (feedback 1565757116189253792). The Mac app keeps it in its
+#     preferences, as Workspace.lastFocusedSession, and updates it on every
+#     switch.
+#   * In that session, the active tab's focused pane is Claude's.
+# Anything missing or unreadable reads as "not looking", and the palette
+# opens as it always did. That covers a hook on another machine than the app,
+# and an app that stops keeping that preference.
+pane_active() {
+  local bundle shown
+  bundle=$(lsappinfo info -only bundleid "$(lsappinfo front 2>/dev/null)" 2>/dev/null |
+    sed -n 's/.*="\(com\.superlogical\.rex[A-Za-z0-9.-]*\)".*/\1/p' | head -n 1)
+  [ -n "$bundle" ] || return 1
+  shown=$(defaults export "$bundle" - 2>/dev/null |
+    plutil -extract 'Workspace\.lastFocusedSession' raw -o - - 2>/dev/null |
+    base64 -d 2>/dev/null | jq -r '.sessionID // empty' 2>/dev/null)
+  [ -n "$shown" ] || return 1
+  "$REX" session inspect --json 2>/dev/null | jq -e --arg s "$shown" --arg b "$REX_BLOCK" '
+    .session_id == $s and (.active_window_id as $w
+      | any(.windows[]?; .window_id == $w and .focused_block_id == $b))' >/dev/null 2>&1
+}
+
 now=$(status)
 own_pane "$now" || exit 0
+if [ "$SHOW_ACTIVE" = 0 ] && pane_active; then exit 0; fi
 
 # A main agent's ask shows in the pane while this hook runs: bind to it, so an
 # answer there closes the palette. A subagent's (agent_id is set) shows there
