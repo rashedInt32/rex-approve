@@ -1,5 +1,7 @@
 # rex-approve
 
+https://github.com/user-attachments/assets/68d51c05-ccb4-4654-ae85-db9d9078c8be
+
 When Claude Code needs my permission and I'm in another Rex tab or session, the
 question comes to me. It opens in Rex's command palette wherever I am, and on my
 phone. One key answers it. I don't switch tabs.
