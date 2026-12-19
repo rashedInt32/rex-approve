@@ -118,3 +118,13 @@ keys() { run python3 -I "$KEYS" "$1"; [ "$status" -eq 0 ] || { echo "$output" >&
 @test "keys: losing focus shows a banner"           { keys losing_focus_shows_a_banner; }
 @test "keys: paging shows every line before y"      { keys paging_shows_every_line; }
 @test "keys: backspace removes a whole character"   { keys backspace_removes_a_whole_character; }
+
+@test "the header names the ask the way Claude does" {
+  out=$(render '{"tool_name":"Edit","label":"Update","cwd":"/p","tool_input":{"file_path":"/p/a.ts","old_string":"a","new_string":"b"}}')
+  printf '%s\n' "$out" | grep -qx '  ● Claude asks: Update'
+}
+
+@test "an ask with no arguments says so" {
+  out=$(render '{"tool_name":"mcp__x__y","label":"x - y (MCP)","cwd":"/p","tool_input":{}}')
+  printf '%s\n' "$out" | grep -qx '  (no arguments)'
+}

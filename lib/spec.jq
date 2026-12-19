@@ -2,9 +2,13 @@
 # hook may accept back. Input is Claude Code's PermissionRequest JSON.
 # hooks/rex-approve runs it with these arguments:
 #   $pane        the title of Claude's pane            $ask       the ask's status message
+#   $label       what Claude calls the ask, such as "Update" for an Edit
 #   $em          row width, in estimated em            $maxrows   longest command the palette may allow
 #   $timeout     seconds the palette waits             $retry     true after a too-fast answer
 #   $review      true if the review card can open      $card_input, $card_fifo   the card's files
+#   $alive       a file that exists while the hook waits for an answer
+# $ask is "" for a subagent's ask, which Claude shows in its pane only after
+# the hook returns.
 #
 # Rows are built from Claude's text here, in jq, so none of it ever reaches a
 # shell word or a format string.
@@ -39,7 +43,10 @@ def edges: sub("^ "; "␣") | sub(" $"; "␣");
 | (.cwd // "" | sub(".*/"; "")) as $project
 | (if $tool == "Bash" then ($in.command // "")
    elif ($in.file_path // "") != "" then $in.file_path
+   elif ($in.notebook_path // "") != "" then $in.notebook_path
    elif ($in.url // "") != "" then $in.url
+   elif ($in.path // "") != "" then $in.path
+   elif $in == {} then "(no arguments)"
    else ($in | tojson) end) as $text
 # A row holds at most $em / 0.3 characters, so text past this many can't fit
 # in $maxrows rows. Cutting it here keeps a huge request fast.
@@ -55,11 +62,12 @@ def edges: sub("^ "; "␣") | sub(" $"; "␣");
 | {
     version: 1,
     ask: $ask,
+    alive: $alive,
     allow: $ok,
     timeout: $timeout,
     card: (if $review then {input: $card_input, fifo: $card_fifo} else null end),
     title: ((if $retry then "Too quick, read it first · " else "" end)
-            + "Claude wants to use " + $tool
+            + "Claude asks: " + ($label | shown)
             + (if $project != "" then " · " + ($project | shown) else "" end)),
     placeholder: ($in.description // "" | shown | .[0:120]),
     items: (

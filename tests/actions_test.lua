@@ -18,11 +18,19 @@ os.time = function() return clock end   -- luacheck: ignore
 
 local ASK = "approve Bash: git push origin main"
 
+-- The hook's temp folder, with its alive file: the hook is still waiting.
+local HOOK_DIR = (os.getenv("TMPDIR") or "/tmp/"):gsub("/?$", "/")
+  .. "rex-approve.Test" .. tostring(os.time()) .. tostring(math.random(100000))
+os.execute("mkdir -p '" .. HOOK_DIR .. "'")
+local ALIVE = HOOK_DIR .. "/alive"
+local function hook_lives(yes)
+  if yes then io.open(ALIVE, "w"):close() else os.remove(ALIVE) end
+end
+
 local function world()
   local w = { actions = {}, binds = {}, unbinds = {}, queued = {}, focused = {},
-              layers = {}, performed = {}, specs = {},
-              -- What Claude's pane reports: the ask is waiting.
-              records = { { state = "blocked", kind = "permission", msg = ASK } } }
+              layers = {}, performed = {}, specs = {} }
+  hook_lives(true)
   rex = {   -- luacheck: ignore
     action = function(a) w.actions[a.name] = a end,
     bind = function(key, name, args) w.binds[key] = { name = name, args = args } end,
@@ -42,9 +50,7 @@ local function world()
     layout = { block = function(t) return t end },
     client = { queue = function(action, args) w.queued[#w.queued + 1] = { action = action, args = args } end },
     call = function(method, args)
-      if method == "block.method" and args.method == "program_status" then
-        return { records = w.records }
-      elseif method == "client.perform" then
+      if method == "client.perform" then
         w.performed[#w.performed + 1] = args
       end
     end,
@@ -54,9 +60,9 @@ local function world()
 end
 
 local CLAUDE = { session_id = "session:claude", block_id = "block:claude", origin = "api" }
+
 local ME = { session_id = "session:mine", client_id = "client:mac", origin = "key" }
-local CARD_FILES = { input = "/tmp/x/rex-approve.AbC123/input.json",
-                     fifo = "/tmp/x/rex-approve.AbC123/answer" }
+local CARD_FILES = { input = HOOK_DIR .. "/input.json", fifo = HOOK_DIR .. "/answer" }
 
 -- A palette spec, as the hook would send it. Returns the string the fake
 -- rex.json.decode turns back into it.
@@ -66,7 +72,7 @@ local function spec(w, opts)
   if opts.card == false then card = nil elseif opts.card then card = opts.card end
   w.count = (w.count or 0) + 1
   local key = "spec-" .. w.count
-  w.specs[key] = { version = opts.version or 1, ask = ASK, title = "Claude wants to use Bash",
+  w.specs[key] = { version = opts.version or 1, ask = ASK, alive = ALIVE, title = "Claude asks: Bash",
                    timeout = 60, items = { { id = "row_0" }, { id = "deny" } },
                    allow = opts.allow ~= false, card = card }
   return key
@@ -218,7 +224,7 @@ end
 CASES.a_killed_palette_does_not_keep_the_keys = function()
   local w = world()
   open(w, spec(w))      -- the hook kills this palette: its action never ends
-  w.records = {}        -- because I answered in Claude's pane
+  hook_lives(false)     -- and then ends, removing its temp folder
   press(w, "r")
   eq(#w.layers, 0, "floats opened")
   eq(w.actions.rex_approve_check.run({}, {}).ask_open, false, "ask_open")
@@ -306,6 +312,14 @@ CASES.it_finds_its_own_folder = function()
   eq(r.card_found, true, "card program found at " .. r.card)
 end
 
+CASES.a_spec_without_an_alive_file_is_refused = function()
+  local w = world()
+  local key = spec(w)
+  w.specs[key].alive = nil
+  local _, r = coroutine.resume(coroutine.create(w.actions.rex_approve.run), CLAUDE, { spec = key })
+  eq(r.why, "bad_spec", "why")
+end
+
 local name = arg[1]
 if not CASES[name] then
   local names = {}
@@ -315,5 +329,6 @@ if not CASES[name] then
   os.exit(2)
 end
 local ok, err = pcall(CASES[name])
+os.execute("rm -rf '" .. HOOK_DIR .. "'")
 print((ok and "ok   " or "FAIL ") .. name .. (ok and "" or ("  " .. tostring(err))))
 os.exit(ok and 0 or 1)

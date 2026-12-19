@@ -166,6 +166,11 @@ def body_pieces(d):
     elif tool == "WebFetch":
         out.append((str(ti.get("url", "")), CYAN))
         out += [(ln, TEXT) for ln in str(ti.get("prompt", "")).split("\n") if ln]
+    elif ti.get("notebook_path"):
+        out.append((str(ti.get("notebook_path", "")), CYAN))
+        out += [(ln, TEXT) for ln in json.dumps(ti, indent=2, ensure_ascii=False).split("\n")]
+    elif not ti:
+        out.append(("(no arguments)", MUTED))
     else:
         out += [(ln, TEXT) for ln in json.dumps(ti, indent=2, ensure_ascii=False).split("\n")]
     return out
@@ -205,9 +210,9 @@ class Card:
         self.hint = False       # "scroll to the end" after a refused y, until the next key
 
     def head(self, W):
-        tool = str(self.d.get("tool_name", "?"))
-        rows = [VIOLET + "● " + RESET + TEXT + "Claude wants to use " + RESET
-                + VIOLET + BOLD + tool + RESET]
+        label = str(self.d.get("label") or self.d.get("tool_name") or "?")
+        rows = [VIOLET + "● " + RESET + TEXT + "Claude asks: " + RESET]
+        rows[0] += block([(label, VIOLET + BOLD)], W - 14)[0][0]   # Claude's own name for it
         if not self.focused:
             rows.append(WARN + " ⚠ This window doesn't have your keyboard. Click it, then answer. "
                         + RESET)

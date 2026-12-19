@@ -3,7 +3,7 @@
 # Tests for the extension's Lua actions (init.lua), run against a fake Rex by
 # tests/actions_test.lua. The ones that matter most: a key's choice counts
 # only for the palette close it caused, so Esc or a timeout never becomes an
-# allow, and keys count only while Claude's pane still shows the ask.
+# allow, and keys count only while the hook behind the palette is alive.
 #
 # Run: bats tests/actions.bats    (needs lua)
 
@@ -26,6 +26,7 @@ case_() { run lua tests/actions_test.lua "$1"; [ "$status" -eq 0 ] || { echo "$o
 @test "a killed palette does not keep the keys"           { case_ a_killed_palette_does_not_keep_the_keys; }
 @test "a late palette does not clear a newer one"         { case_ a_late_palette_does_not_clear_a_newer_one; }
 @test "a spec from another version is refused"            { case_ a_spec_from_another_version_is_refused; }
+@test "a spec without an alive file is refused"           { case_ a_spec_without_an_alive_file_is_refused; }
 @test "a card block is always returned"                   { case_ a_card_block_is_always_returned; }
 @test "busy keeps the keys on the open palette"           { case_ busy_keeps_the_keys_on_the_open_palette; }
 @test "deny with a note"                                  { case_ deny_with_a_note; }

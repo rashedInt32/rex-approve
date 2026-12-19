@@ -47,22 +47,24 @@ local KEYS = { y = "allow", n = "deny", d = "deny_why", r = "review", g = "goto"
 -- for the life of its palette, and rex_approve_key reads it.
 local open_ask = nil
 
--- Does Claude's pane still show this ask? A palette the hook kills (I
--- answered in the pane) never finishes its action, so open_ask can outlive
--- its palette. Every use checks first.
-local function still_shown(ask)
-  local r = rex.call("block.method", {
-    session_id = ask.session_id, block_id = ask.block_id, method = "program_status" })
-  for _, rec in ipairs(type(r) == "table" and r.records or {}) do
-    if rec.state == "blocked" and rec.kind == "permission" and (rec.msg or "") == ask.spec.ask then
-      return true
-    end
-  end
-  return false
+-- The hook's temp folder, if a path from the spec is one of its files.
+local function hook_dir(path, name)
+  return type(path) == "string" and path:match("^(/[^'\n]*/rex%-approve%.%w+)/" .. name .. "$")
+end
+
+-- Is the hook behind this ask still waiting? It keeps an alive file in its
+-- temp folder and removes the folder when it ends, however it ends. A palette
+-- the hook kills (I answered in the pane) never finishes its action, so
+-- open_ask can outlive its palette: every use checks first.
+local function hook_alive(ask)
+  local f = hook_dir(ask.spec.alive, "alive") and io.open(ask.spec.alive, "r")
+  if not f then return false end
+  f:close()
+  return true
 end
 
 local function live_ask()
-  if open_ask and not still_shown(open_ask) then open_ask = nil end
+  if open_ask and not hook_alive(open_ask) then open_ask = nil end
   return open_ask
 end
 
@@ -70,7 +72,7 @@ local function valid(spec)
   return type(spec) == "table" and spec.version == SPEC_VERSION
     and type(spec.items) == "table" and #spec.items > 0
     and type(spec.title) == "string" and type(spec.timeout) == "number"
-    and type(spec.ask) == "string"
+    and type(spec.ask) == "string" and type(spec.alive) == "string"
 end
 
 -- Could the palette give this answer? The hook decides allow and review.
@@ -86,8 +88,7 @@ end
 -- files it made for this ask, and they must look like its temp files.
 local function open_card(ctx, card)
   if type(card) ~= "table" or not ctx.session_id then return nil end
-  local dir = type(card.input) == "string"
-    and card.input:match("^(/[^'\n]*/rex%-approve%.%w+)/input%.json$")
+  local dir = hook_dir(card.input, "input%.json")
   if not dir or card.fifo ~= dir .. "/answer" then return nil end
   local layer = rex.session.new_layer{
     session_id = ctx.session_id,

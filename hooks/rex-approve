@@ -56,9 +56,8 @@ ARM_MS=${REX_APPROVE_ARM_MS:-800}      # faster answers count as a stray key
 PICK_TIMEOUT=${REX_APPROVE_TIMEOUT:-1800}
 BUSY_S=${REX_APPROVE_BUSY_S:-2}        # wait while another palette is open
 
-# Claude reports the ask a few ms before it runs this hook: look this many
-# times, this far apart.
-FIND_TRIES=7
+# Claude shows a main agent's ask in its pane a few ms before it runs this
+# hook. Look twice, this far apart, in case it is a moment late.
 FIND_GAP_S=0.25
 
 # A setting that isn't a whole number would quietly switch a guard off. Step
@@ -86,43 +85,76 @@ esac
 now_ms() { jq -n 'now * 1000 | floor'; }
 
 # What this request acts on: the command, file or URL. Claude's status message
-# ends with it, after a name that isn't always the tool's own: an Edit shows
-# as "approve Update: /path/a.txt".
+# names it, after a label of Claude's own ("approve Update: /path/a.txt" for
+# an Edit), so the label is never used.
 target=$(printf '%s' "$input" | jq -r '.tool_input
-  | .command // .file_path // .notebook_path // .url // ""' 2>/dev/null)
+  | .command // .file_path // .notebook_path // .url // .path // ""' 2>/dev/null)
 
-# The pane's permission ask for this request, as the JSON string of its status
-# message. Several agents in a pane can ask at once. In order: a message that
-# ends with this target, one that names this tool, a shortened one that holds
-# the start of this target, then a record with no message. Prints nothing if
-# none: no palette.
+status() { "$REX" block call -b "$REX_BLOCK" program_status 2>/dev/null; }
+
+# This request's ask in Claude's pane, as the JSON string of its status
+# message, from the status JSON on stdin. Of several (agents in one pane), the
+# newest that mentions this target, else the newest. Whitespace is compared
+# loosely: Claude shows a newline as a space. Prints nothing if the pane
+# isn't asking.
+#
+# Picking the wrong one of several can't answer the wrong request: Claude
+# applies this hook's decision to this request. It only decides when the
+# palette closes, and that fails toward the pane.
 find_ask() {
-  "$REX" block call -b "$REX_BLOCK" program_status 2>/dev/null |
-    jq -c --arg tool "$tool" --arg target "$target" '
-      [.records[]? | select(.state == "blocked" and .kind == "permission") | .msg // ""]
-      | map(select($target != "" and endswith(": " + $target)))
-        + map(select(. == "approve " + $tool or startswith("approve " + $tool + ":")))
-        + map(select($target != "" and startswith("approve ") and contains($target[0:24])))
-        + map(select(. == ""))
-      | first // empty' 2>/dev/null
+  jq -c --arg target "$target" '
+    def loose: gsub("\\s+"; " ");
+    ($target | loose | .[0:24]) as $start
+    | [.records[]? | select(.state == "blocked" and .kind == "permission")] | sort_by(.updated_at)
+    | (map(select($start != "" and ((.msg // "") | loose | contains($start)))) | last) // last
+    | if . == null then empty else (.msg // "") end' 2>/dev/null
 }
 
-# Is this same ask still waiting in the pane?
+# Is this same ask still waiting in the pane? An unbound ask (a subagent's)
+# has nothing there to check.
 still_asking() {
-  "$REX" block call -b "$REX_BLOCK" program_status 2>/dev/null |
-    jq -e --argjson msg "$ask" '
-      any(.records[]?; .state == "blocked" and .kind == "permission" and (.msg // "") == $msg)' \
-      >/dev/null 2>&1
+  [ "$ask" = '""' ] && return 0
+  status | jq -e --argjson msg "$ask" '
+    any(.records[]?; .state == "blocked" and .kind == "permission" and (.msg // "") == $msg)' \
+    >/dev/null 2>&1
 }
 
-ask=$(find_ask)
-tries=1
-while [ -z "$ask" ] && [ "$tries" -lt "$FIND_TRIES" ]; do
-  sleep "$FIND_GAP_S"
-  ask=$(find_ask)
-  tries=$((tries + 1))
-done
-[ -n "$ask" ] || exit 0
+# Is the pane's Claude, the owner of its status records, the Claude that runs
+# this hook? A headless `claude -p` started from the pane has the pane's
+# Claude as an ancestor too, but is itself a nearer one: its asks never show
+# in the pane, so it gets no palette.
+own_pane() { # <status-json>
+  local owner pid i
+  owner=$(printf '%s' "$1" | jq -r '[.records[]?.owner.pid // empty] | first // empty' 2>/dev/null)
+  [ -n "$owner" ] || return 1
+  pid=$PPID
+  for i in 1 2 3 4 5 6 7 8; do
+    [ "$pid" = "$owner" ] && return 0
+    case "$(ps -o comm= -p "$pid" 2>/dev/null)" in *claude) return 1 ;; esac
+    pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+    { [ -n "$pid" ] && [ "$pid" != 1 ]; } || return 1
+  done
+  return 1
+}
+
+now=$(status)
+own_pane "$now" || exit 0
+
+# A main agent's ask shows in the pane while this hook runs: bind to it, so an
+# answer there closes the palette. A subagent's (agent_id is set) shows there
+# only after this hook returns, so there is nothing to bind to, and nothing to
+# race: the palette is the only place to answer until then.
+agent=$(printf '%s' "$input" | jq -r '.agent_id // empty' 2>/dev/null)
+if [ -n "$agent" ]; then
+  ask='""'
+else
+  ask=$(printf '%s' "$now" | find_ask)
+  if [ -z "$ask" ]; then
+    sleep "$FIND_GAP_S"
+    ask=$(status | find_ask)
+  fi
+  [ -n "$ask" ] || exit 0
+fi
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/rex-approve.XXXXXX") || exit 0
 palette_pid='' watcher_pid='' reader_pid='' card_block=''
@@ -136,31 +168,50 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 0' TERM INT HUP
 
+# While this file exists, this hook is waiting for an answer. Rex's ⌘ keys act
+# only on a palette whose hook is still alive (init.lua).
+: > "$tmp/alive"
+
 pane=$("$REX" block call -b "$REX_BLOCK" title 2>/dev/null | jq -r '.title // empty' 2>/dev/null)
+
+# What Claude calls this ask, from its status message: "Update" for an Edit,
+# "superlogical - list_docs (MCP)" for an MCP tool, the tool's name when there
+# is no message. The palette and the card say it the way Claude's dialog does.
+# A subagent's ask also says which agent, such as "(Explore) Bash".
+label=$(printf '%s' "$input" | jq -r --argjson ask "$ask" '
+  ($ask | sub("^approve "; "") | split(": ")[0] | select(. != "")) // .tool_name' 2>/dev/null)
+agent_type=$(printf '%s' "$input" | jq -r 'if .agent_id then .agent_type // "subagent" else "" end' 2>/dev/null)
+[ -n "$agent_type" ] && label="($agent_type) $label"
 
 # The review card answers with one JSON line through a FIFO. The hook holds the
 # FIFO open from here on (fd 9), so the card's write never blocks, and the
 # answer waits in the FIFO until the hook reads it.
 review=false
 if command -v python3 >/dev/null 2>&1 && mkfifo "$tmp/answer" && exec 9<>"$tmp/answer" &&
-   printf '%s' "$input" | jq -c --arg pane "$pane" '. + {pane: $pane}' > "$tmp/input.json"; then
+   printf '%s' "$input" | jq -c --arg pane "$pane" --arg label "$label" \
+     '. + {pane: $pane, label: $label}' > "$tmp/input.json"; then
   review=true
 fi
 
 spec_for() { # <retry: true|false>
   printf '%s' "$input" | jq -c -f "$root/lib/spec.jq" \
-    --arg pane "$pane" --argjson ask "$ask" --argjson em "$ROW_EM" --argjson maxrows "$MAXROWS" \
+    --arg pane "$pane" --arg label "$label" --argjson ask "$ask" \
+    --argjson em "$ROW_EM" --argjson maxrows "$MAXROWS" \
     --argjson timeout "$PICK_TIMEOUT" --argjson retry "$1" --argjson review "$review" \
-    --arg card_input "$tmp/input.json" --arg card_fifo "$tmp/answer" 2>/dev/null
+    --arg card_input "$tmp/input.json" --arg card_fifo "$tmp/answer" --arg alive "$tmp/alive" 2>/dev/null
 }
 
 # Wait for <pid> to end, with scripts/watch.lua beside it: if the ask ends some
 # other way, the watcher kills <pid>. With [card], closing that card's float
 # ends the wait too.
 wait_watched() { # <pid> [card]
+  if [ "$ask" = '""' ] && [ -z "${2:-}" ]; then   # unbound, no card: nothing to watch
+    wait "$1" 2>/dev/null
+    return
+  fi
   jq -cn --arg block "$REX_BLOCK" --argjson pid "$1" --argjson msg "$ask" --arg also "${2:-}" \
-    '{block: $block, pid: $pid, msg: $msg} + (if $also != "" then {also: $also} else {} end)' \
-    > "$tmp/watch.json"
+    '{block: $block, pid: $pid} + (if $msg != "" then {msg: $msg} else {} end)
+     + (if $also != "" then {also: $also} else {} end)' > "$tmp/watch.json"
   "$REX" do "$root/scripts/watch.lua" --args "@$tmp/watch.json" ${2:+--all} --for "${WATCH_S}s" \
     >/dev/null 2>&1 9>&- &
   watcher_pid=$!

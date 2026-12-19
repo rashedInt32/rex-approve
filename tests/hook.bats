@@ -43,10 +43,13 @@ case "$1 $2" in
   "block call")
     case "$*" in
       *program_status*)
-        if [ -f "$d/status.json" ]; then cat "$d/status.json"
+        owner=$(cat "$d/owner" 2>/dev/null || echo 0)
+        # The pane's Claude owns every record, as in real use.
+        if [ -f "$d/status.json" ]; then
+          jq -c --argjson o "$owner" '.records |= map(.owner //= {pid: $o})' "$d/status.json"
         elif [ -f "$d/asking" ]; then
-          echo '{"records":[{"state":"blocked","kind":"permission","msg":"approve Bash: git push origin main"}]}'
-        else echo '{"records":[{"state":"working"}]}'
+          echo '{"records":[{"state":"blocked","kind":"permission","msg":"approve Bash: git push origin main","owner":{"pid":'"$owner"'}}]}'
+        else echo '{"records":[{"state":"working","owner":{"pid":'"$owner"'}}]}'
         fi ;;
       *title*) cat "$d/title" 2>/dev/null || echo '{"title":"API REFACTOR"}' ;;
     esac ;;
@@ -82,6 +85,9 @@ esac
 FAKE
   chmod +x "$FAKE_DIR/bin/rex"
   touch "$FAKE_DIR/asking"
+  # The pane's Claude is this test's own process: an ancestor of the hook, as
+  # Claude is in real use. ($$, not $BASHPID: bats may run on bash 3.2.)
+  echo "$$" > "$FAKE_DIR/owner"
   # No stray-key wait, except in the tests about it.
   export REX_APPROVE_ARM_MS=0 REX_APPROVE_BUSY_S=0.05
 }
@@ -136,14 +142,15 @@ joined() { # <n>: the command rows of call n, joined back, ␣ read as a space
   [ "$status" -eq 0 ]
   [ "$(decision)" = allow ]
   [ "$(spec 1 | jq -r '.placeholder')" = 'Push main to origin' ]
-  [ "$(spec 1 | jq -r '.title')" = 'Claude wants to use Bash · my-project' ]
+  [ "$(spec 1 | jq -r '.title')" = 'Claude asks: Bash · my-project' ]
 }
 
-@test "spec: the contract version and this ask's message go to Rex" {
+@test "spec: the contract version, this ask's message and the alive file go to Rex" {
   answer 0.05 '{"why":"cancelled"}'
   run_hook "$(push)"
   [ "$(spec 1 | jq -r '.version')" = 1 ]
   [ "$(spec 1 | jq -r '.ask')" = "$ASK" ]
+  [[ "$(spec 1 | jq -r '.alive')" == */rex-approve.*/alive ]]
 }
 
 @test "rows: the command comes first, Allow second" {
@@ -349,16 +356,87 @@ joined() { # <n>: the command rows of call n, joined back, ␣ read as a space
   [ "$(jq -r '.msg' "$FAKE_DIR/watch-1.json")" = 'approve Update: /x/proj/a-very-long-file-na…' ]
 }
 
-@test "ask: a record for this tool is preferred over another agent's" {
-  echo '{"records":[{"state":"blocked","kind":"permission","msg":"approve Edit: a.ts"},
-                    {"state":"blocked","kind":"permission","msg":"approve Bash: git push…"}]}' > "$FAKE_DIR/status.json"
+@test "ask: a main agent's ask a moment late is still found" {
+  rm "$FAKE_DIR/asking"
+  ( sleep 0.1; touch "$FAKE_DIR/asking" ) &
   answer 0.05 '{"why":"cancelled"}'
   run_hook "$(push)"
-  [ "$(jq -r '.msg' "$FAKE_DIR/watch-1.json")" = 'approve Bash: git push…' ]
+  [ "$(jq -r '.msg' "$FAKE_DIR/watch-1.json")" = "$ASK" ]
 }
 
-@test "ask: another agent's ask alone opens no palette" {
-  echo '{"records":[{"state":"blocked","kind":"permission","msg":"approve Edit: a.ts"}]}' > "$FAKE_DIR/status.json"
+subagent_push() { push | jq -c '. + {agent_id: "a1", agent_type: "general-purpose"}'; }
+
+@test "subagent: its ask gets a palette at once, with nothing in the pane yet" {
+  rm "$FAKE_DIR/asking"      # Claude shows a subagent's ask only after the hook
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(subagent_push)"
+  [ "$(decision)" = allow ]
+  [ "$(spec 1 | jq -r '.ask')" = '' ]
+  [ "$(spec 1 | jq -r '.title')" = 'Claude asks: (general-purpose) Bash · my-project' ]
+  ! grep -q 'watch.lua' "$FAKE_DIR/calls"   # nothing in the pane to watch
+}
+
+@test "subagent: Esc leaves it to Claude's dialog" {
+  rm "$FAKE_DIR/asking"
+  answer 0.05 '{"why":"cancelled"}'
+  run_hook "$(subagent_push)"
+  [ "$(decision)" = silent ]
+}
+
+@test "ask: a headless claude -p started from the pane gets no palette" {
+  # A nearer Claude than the pane's: any binary named claude that starts the
+  # hook through a shell, as Claude does. (A copy of /bin/bash won't run.)
+  cp "$(readlink -f "$(command -v lua)")" "$FAKE_DIR/claude"
+  subagent_push > "$FAKE_DIR/in.json"     # its subagents too
+  SECONDS=0
+  run env PATH="$FAKE_DIR/bin:$PATH" REX_BLOCK=block:test \
+    "$FAKE_DIR/claude" -e "os.execute([[bash '$HOOK' < '$FAKE_DIR/in.json']])"
+  [ "$output" = "" ]
+  [ "$SECONDS" -lt 2 ]
+  grep -q 'program_status' "$FAKE_DIR/calls"     # the hook ran
+  [ ! -f "$FAKE_DIR/n" ]                         # and opened no palette
+}
+
+@test "ask: a multi-line command matches its message, newline shown as a space" {
+  echo '{"records":[{"state":"blocked","kind":"permission","msg":"approve Bash: git push origin main echo done","updated_at":"2026-12-19T15:00:01+06:00"},
+                    {"state":"blocked","kind":"permission","msg":"approve Bash: something newer","updated_at":"2026-12-19T15:00:02+06:00"}]}' > "$FAKE_DIR/status.json"
+  answer 0.05 '{"why":"cancelled"}'
+  run_hook "$(bash_in $'git push origin main\necho done')"
+  [ "$(jq -r '.msg' "$FAKE_DIR/watch-1.json")" = 'approve Bash: git push origin main echo done' ]
+}
+
+@test "label: the palette names the ask the way Claude does" {
+  echo '{"records":[{"state":"blocked","kind":"permission","msg":"approve Update: /x/proj/a.ts"}]}' > "$FAKE_DIR/status.json"
+  answer 0.05 '{"why":"cancelled"}'
+  run_hook '{"tool_name":"Edit","cwd":"/x/proj","tool_input":{"file_path":"/x/proj/a.ts","old_string":"a","new_string":"b"}}'
+  [ "$(spec 1 | jq -r '.title')" = 'Claude asks: Update · proj' ]
+}
+
+@test "label: an MCP ask, which has no target, and no arguments" {
+  echo '{"records":[{"state":"blocked","kind":"permission","msg":"approve superlogical - list_docs (MCP)"}]}' > "$FAKE_DIR/status.json"
+  answer 0.05 '{"why":"cancelled"}'
+  run_hook '{"tool_name":"mcp__superlogical__list_docs","cwd":"/x/proj","tool_input":{}}'
+  [ "$(spec 1 | jq -r '.title')" = 'Claude asks: superlogical - list_docs (MCP) · proj' ]
+  [ "$(spec 1 | jq -r '.items[0].title')" = '(no arguments)' ]
+}
+
+@test "ask: with no mention of the target, the newest ask is taken" {
+  echo '{"records":[{"state":"blocked","kind":"permission","msg":"approve Fetch: https://a.example","updated_at":"2026-12-19T15:00:02+06:00"},
+                    {"state":"blocked","kind":"permission","msg":"approve Bash: other thing","updated_at":"2026-12-19T15:00:01+06:00"}]}' > "$FAKE_DIR/status.json"
+  answer 0.05 '{"why":"cancelled"}'
+  run_hook "$(push)"
+  [ "$(jq -r '.msg' "$FAKE_DIR/watch-1.json")" = 'approve Fetch: https://a.example' ]
+}
+
+@test "ask: a single ask counts, whatever Claude calls the tool" {
+  echo '{"records":[{"state":"blocked","kind":"permission","msg":"approve Something: else"}]}' > "$FAKE_DIR/status.json"
+  answer 0.05 '{"why":"cancelled"}'
+  run_hook '{"tool_name":"mcp__x__y","cwd":"/x","tool_input":{"q":1}}'
+  [ "$(jq -r '.msg' "$FAKE_DIR/watch-1.json")" = 'approve Something: else' ]
+}
+
+@test "ask: a pane with no permission ask gets no palette" {
+  echo '{"records":[{"state":"working","kind":null,"msg":""}]}' > "$FAKE_DIR/status.json"
   answer 0.05 '{"choice":"allow"}'
   run_hook "$(push)"
   [ "$(decision)" = silent ]
@@ -527,7 +605,7 @@ only_tools() {
 }
 
 @test "review: not offered without python3" {
-  only_tools jq cat mktemp sleep grep tail rm mkfifo dirname env bash cp sed head perl
+  only_tools jq cat mktemp sleep grep tail rm mkfifo dirname env bash cp sed head ps tr perl
   answer 0.05 '{"why":"cancelled"}'
   run env PATH="$FAKE_DIR/bin:$FAKE_DIR/sbin" REX_BLOCK=block:test \
     "$(command -v bash)" "$HOOK" <<< "$(push)"
@@ -537,7 +615,7 @@ only_tools() {
 }
 
 @test "needs: no perl" {
-  only_tools jq cat mktemp sleep grep tail rm mkfifo dirname env bash cp sed head python3
+  only_tools jq cat mktemp sleep grep tail rm mkfifo dirname env bash cp sed head ps tr python3
   answer 0.5 '{"choice":"allow"}'
   run env PATH="$FAKE_DIR/bin:$FAKE_DIR/sbin" REX_BLOCK=block:test REX_APPROVE_ARM_MS=300 \
     "$(command -v bash)" "$HOOK" <<< "$(push)"
@@ -602,10 +680,11 @@ leftovers() { # <n>: processes still naming call n's temp folder
   pgrep -f "$dir" || true
 }
 
-@test "cleanup: nothing is left after an Esc" {
+@test "cleanup: nothing is left after an Esc, and the alive file is gone" {
   answer 0.05 '{"why":"cancelled"}'
   run_hook "$(push)"
   [ -z "$(leftovers 1)" ]
+  [ ! -e "$(spec 1 | jq -r '.alive')" ]
 }
 
 @test "cleanup: nothing is left after an allow" {

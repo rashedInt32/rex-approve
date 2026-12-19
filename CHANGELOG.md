@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.2 (2026-12-19)
+
+Found by a probe of every kind of ask a real Claude makes.
+
+- An ask is matched by what it acts on (the command, file, URL or path),
+  never by Claude's name for the tool. Claude names tools its own way: an MCP
+  ask reads "approve superlogical - list_docs (MCP)", with no tool name at all.
+- The palette and the review card name the ask the way Claude does.
+- A subagent's ask gets a palette. Claude shows it in its pane only after the
+  hook returns, so the palette opens at once, says which agent asks, and Esc
+  hands it to Claude's dialog. The hook used to look for it, find nothing, and
+  step aside.
+- A headless `claude -p` started from a Rex pane gets no palette: the hook
+  checks that the pane's Claude is the one running it.
+- The ⌘ keys act only while the hook behind the palette is still running. It
+  keeps an alive file for that, instead of reading the pane's status.
+- A tool with no arguments shows "(no arguments)", not `{}`. Whitespace in a
+  command is compared loosely, since Claude shows a newline as a space.
+
 ## 0.1.1 (2026-12-19)
 
 File edits now get a palette. Claude reports an edit ask by a display name,

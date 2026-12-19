@@ -115,11 +115,15 @@ the answer to Claude's dialog.
     request has been on screen.
 - **It answers only the ask it showed.** If I answer in Claude's pane, the
   palette or card closes at once. With several agents in one pane, it tracks
-  this ask by its status message.
+  the ask that names this command, file or URL, never Claude's name for the
+  tool, which Claude chooses freely.
+- **Subagents' asks get a palette too.** Claude shows a subagent's ask in its
+  pane only after the hook steps aside. So the palette opens at once and says
+  which agent asks, and Esc hands it to Claude's dialog.
 - **Claude's deny rules still win.** A hook can't approve what a deny rule
   refuses.
-- **Headless `claude -p` runs never get a palette.** They have no pane that
-  shows an ask.
+- **Headless `claude -p` runs never get a palette.** The hook checks that the
+  Claude running it is the one that owns the pane.
 
 Read it as a guard against mistakes, not a sandbox. A Claude that can run code
 could also rewrite these files.
