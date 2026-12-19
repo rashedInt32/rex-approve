@@ -7,6 +7,7 @@
 #   $timeout     seconds the palette waits             $retry     true after a too-fast answer
 #   $review      true if the review card can open      $card_input, $card_fifo   the card's files
 #   $alive       a file that exists while the hook waits for an answer
+#   $session     the name of the Rex session that holds Claude's pane
 # $ask is "" for a subagent's ask, which Claude shows in its pane only after
 # the hook returns.
 #
@@ -59,6 +60,10 @@ def edges: sub("^ "; "␣") | sub(" $"; "␣");
    and ($rows | length) <= $maxrows
    and $in.dangerouslyDisableSandbox != true) as $ok
 | ($pane | shown | .[0:60]) as $where
+# The session's name goes in the title, unless it only repeats the project.
+| ($session | shown | .[0:30]) as $named
+| (if $named != "" and ($named | ascii_downcase) != ($project | ascii_downcase)
+   then $named else "" end) as $named
 | {
     version: 1,
     ask: $ask,
@@ -68,7 +73,8 @@ def edges: sub("^ "; "␣") | sub(" $"; "␣");
     card: (if $review then {input: $card_input, fifo: $card_fifo} else null end),
     title: ((if $retry then "Too quick, read it first · " else "" end)
             + "Claude asks: " + ($label | shown)
-            + (if $project != "" then " · " + ($project | shown) else "" end)),
+            + (if $project != "" then " · " + ($project | shown) else "" end)
+            + (if $named != "" then " · " + $named else "" end)),
     placeholder: ($in.description // "" | shown | .[0:120]),
     items: (
       # The command first: a stray Enter only opens it in full. ⌘R belongs to

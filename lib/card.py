@@ -216,7 +216,8 @@ class Card:
         if not self.focused:
             rows.append(WARN + " ⚠ This window doesn't have your keyboard. Click it, then answer. "
                         + RESET)
-        where = " · ".join(x for x in (str(self.d.get("pane", "")),
+        where = " · ".join(x for x in (str(self.d.get("session", "")),
+                                       str(self.d.get("pane", "")),
                                        tilde(str(self.d.get("cwd", "")))) if x)
         rows += block([(where, MUTED)] if where else [], W)[0]
         why = str(tool_input(self.d).get("description", "") or "")

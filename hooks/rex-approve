@@ -162,14 +162,19 @@ pane_active() {
     plutil -extract 'Workspace\.lastFocusedSession' raw -o - - 2>/dev/null |
     base64 -d 2>/dev/null | jq -r '.sessionID // empty' 2>/dev/null)
   [ -n "$shown" ] || return 1
-  "$REX" session inspect --json 2>/dev/null | jq -e --arg s "$shown" --arg b "$REX_BLOCK" '
+  printf '%s' "$view" | jq -e --arg s "$shown" --arg b "$REX_BLOCK" '
     .session_id == $s and (.active_window_id as $w
       | any(.windows[]?; .window_id == $w and .focused_block_id == $b))' >/dev/null 2>&1
 }
 
 now=$(status)
 own_pane "$now" || exit 0
+
+# The Rex session that holds Claude's pane: its tabs and focus, for
+# pane_active, and its name, for the palette's title.
+view=$("$REX" session inspect --json 2>/dev/null)
 if [ "$SHOW_ACTIVE" = 0 ] && pane_active; then exit 0; fi
+session=$(printf '%s' "$view" | jq -r '.label // empty' 2>/dev/null)
 
 # A main agent's ask shows in the pane while this hook runs: bind to it, so an
 # answer there closes the palette. A subagent's (agent_id is set) shows there
@@ -219,14 +224,14 @@ agent_type=$(printf '%s' "$input" | jq -r 'if .agent_id then .agent_type // "sub
 # answer waits in the FIFO until the hook reads it.
 review=false
 if command -v python3 >/dev/null 2>&1 && mkfifo "$tmp/answer" && exec 9<>"$tmp/answer" &&
-   printf '%s' "$input" | jq -c --arg pane "$pane" --arg label "$label" \
-     '. + {pane: $pane, label: $label}' > "$tmp/input.json"; then
+   printf '%s' "$input" | jq -c --arg pane "$pane" --arg label "$label" --arg session "$session" \
+     '. + {pane: $pane, label: $label, session: $session}' > "$tmp/input.json"; then
   review=true
 fi
 
 spec_for() { # <retry: true|false>
   printf '%s' "$input" | jq -c -f "$root/lib/spec.jq" \
-    --arg pane "$pane" --arg label "$label" --argjson ask "$ask" \
+    --arg pane "$pane" --arg label "$label" --arg session "$session" --argjson ask "$ask" \
     --argjson em "$ROW_EM" --argjson maxrows "$MAXROWS" \
     --argjson timeout "$PICK_TIMEOUT" --argjson retry "$1" --argjson review "$review" \
     --arg card_input "$tmp/input.json" --arg card_fifo "$tmp/answer" --arg alive "$tmp/alive" 2>/dev/null

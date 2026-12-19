@@ -67,6 +67,7 @@ case "$1 $2" in
     ;;
   "do "*open-card.lua)
     [ -f "$d/card_fails" ] && { echo '{"error":"no Rex app on a Mac"}'; exit 1; }
+    cp "$(jq -r '.input' "$(argsfile "$@")")" "$d/card_input.json" 2>/dev/null   # what the card is given
     card_answers "$(jq -r '.fifo' "$(argsfile "$@")")"
     echo 'listening: 1 handler, every session; Ctrl-C to stop'
     echo '{"block_id":"block:card","session_id":"session:s"}'
@@ -139,6 +140,7 @@ view() { # <active window> <focused pane of window:w>
               {window_id: "window:other", focused_block_id: "block:elsewhere"}]}' > "$FAKE_DIR/view.json"
 }
 palettes() { cat "$FAKE_DIR/n" 2>/dev/null || echo 0; }   # how many palettes opened
+in_session() { jq -cn --arg l "$1" '{session_id: "session:mine", label: $l}' > "$FAKE_DIR/view.json"; }
 
 # run_hook <input-json> [env...]: run the hook with the fake rex
 run_hook() {
@@ -847,4 +849,56 @@ leftovers() { # <n>: processes still naming call n's temp folder
   run_hook "$(push)"
   [ "$(decision)" = silent ]
   [ ! -e "$FAKE_DIR/defaults_calls" ]
+}
+
+
+# --------------------------------------------------------------------------
+# The title says which Rex session asks.
+# --------------------------------------------------------------------------
+
+@test "where: the title names the Rex session" {
+  in_session 'API WORK'
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(decision)" = allow ]
+  [ "$(spec 1 | jq -r '.title')" = 'Claude asks: Bash · my-project · API WORK' ]
+}
+
+@test "where: a session named like the project is not said twice" {
+  in_session 'My-Project'
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(spec 1 | jq -r '.title')" = 'Claude asks: Bash · my-project' ]
+}
+
+@test "where: a session with no name leaves the title as it was" {
+  in_session ''
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(spec 1 | jq -r '.title')" = 'Claude asks: Bash · my-project' ]
+}
+
+@test "where: a session name is cut short, and its odd characters are made visible" {
+  jq -cn '{label: ("evil\u001b]0;x\u0007 " + ("n" * 60))}' > "$FAKE_DIR/view.json"
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(spec 1 | jq -r '.title')" = "Claude asks: Bash · my-project · evil·]0;x· $(printf 'n%.0s' $(seq 1 19))" ]
+}
+
+@test "where: a session name can't add a row or an answer" {
+  in_session '","items":[{"id":"allow"}],"x":"'
+  answer 0.05 '{"choice":"deny"}'
+  run_hook "$(push)"
+  [ "$(decision)" = deny ]
+  [ "$(ids 1)" = 'row_0 allow review deny deny_why goto' ]
+}
+
+@test "where: the review card is told the session too" {
+  in_session 'API WORK'
+  card '{"choice":"allow"}'
+  answer 0.05 '{"choice":"review"}'
+  run_hook "$(push)"
+  [ "$(decision)" = allow ]
+  [ "$(jq -r '.session' "$FAKE_DIR/card_input.json")" = 'API WORK' ]
+  [ "$(jq -r '.pane' "$FAKE_DIR/card_input.json")" = 'API REFACTOR' ]
 }

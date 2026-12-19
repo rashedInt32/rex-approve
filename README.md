@@ -13,7 +13,7 @@ When I'm already looking at Claude's pane, no palette opens. The dialog is
 right there.
 
 ```
- Claude wants to use Bash · my-project          Push main branch to origin
+ Claude asks: Bash · my-project · API WORK      Push main branch to origin
  ──────────────────────────────────────────────────────────────────────────
   git push origin main
   Allow              the command above, once                           ⌘Y
@@ -22,6 +22,9 @@ right there.
   Deny, and tell Claude why…                                           ⌘D
   Open in the pane   API REFACTOR                                      ⌘G
 ```
+
+The title says who asks: what Claude wants to do, its project folder, and the
+Rex session its pane is in. The last row names the pane.
 
 For anything long, multi-line, or a file edit, the review card shows the whole
 request in a float: the full command, or the diff of an edit, with hidden

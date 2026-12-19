@@ -70,6 +70,11 @@ body() {
   printf '%s\n' "$out" | grep -qx '  +const a = 2'
 }
 
+@test "the header says the session, the pane and the folder" {
+  out=$(render '{"tool_name":"Bash","cwd":"/tmp/x","session":"API WORK","pane":"Fix the retry","tool_input":{"command":"ls"}}')
+  printf '%s\n' "$out" | grep -qF 'API WORK · Fix the retry · /tmp/x'
+}
+
 @test "the footer fits a narrow float" {
   out=$(render "$(bash_in 'ls')" 50)
   printf '%s\n' "$out" | grep -q 'd note   g pane'

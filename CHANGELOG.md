@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.6 (2026-12-19)
+
+The palette's title names the Rex session that asks, after the project
+folder: "Claude asks: Bash · my-project · API WORK". The review card's header
+says it too. A session named like the project is not said twice.
+
 ## 0.1.5 (2026-12-19)
 
 No palette opens while I'm looking at Claude's pane: its dialog is already in
