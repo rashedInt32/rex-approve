@@ -1,6 +1,6 @@
 # rex-approve
 
-https://github.com/user-attachments/assets/68d51c05-ccb4-4654-ae85-db9d9078c8be
+https://github.com/user-attachments/assets/e3621898-cf3a-47e4-9c5b-fd1f04bd61b7
 
 When Claude Code needs my permission and I'm in another Rex tab or session, the
 question comes to me. It opens in Rex's command palette wherever I am, and on my
