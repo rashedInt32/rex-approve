@@ -35,3 +35,6 @@ case_() { run lua tests/actions_test.lua "$1"; [ "$status" -eq 0 ] || { echo "$o
 @test "keys are bound with ⌘"                             { case_ keys_are_bound_with_cmd; }
 @test "setup moves the keys to ⌃"                         { case_ setup_moves_the_keys_to_ctrl; }
 @test "it finds its own folder and card"                  { case_ it_finds_its_own_folder; }
+@test "with the hook's word the card opens low, to slide"  { case_ with_the_hooks_word_the_card_opens_low_to_slide; }
+@test "without the hook's word the card opens in place"   { case_ without_the_hooks_word_the_card_opens_in_place; }
+@test "a card that did not open has nothing to slide"     { case_ a_card_that_did_not_open_has_nothing_to_slide; }

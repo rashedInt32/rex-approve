@@ -74,6 +74,7 @@ case "$1 $2" in
     echo '{"block_id":"block:card","session_id":"session:s"}'
     ;;
   "do "*show-pane.lua) exit 0 ;;
+  "do "*slide-card.lua) cp "$(argsfile "$@")" "$d/slide_args.json" ;;
   "do "*watch.lua)
     w=$(( $(cat "$d/w" 2>/dev/null || echo 0) + 1 )); echo "$w" > "$d/w"
     cp "$(argsfile "$@")" "$d/watch-$w.json"
@@ -100,6 +101,9 @@ esac
 FAKE
   cat > "$FAKE_DIR/bin/defaults" <<'FAKE'
 #!/usr/bin/env bash
+# "read DOMAIN KEY" answers from the file pref-KEY, the way the real one prints
+# one value. "export" prints the app's preferences (see shows).
+if [ "$1" = read ]; then cat "$FAKE_DIR/pref-$3" 2>/dev/null; exit; fi
 printf '%s\n' "$*" >> "$FAKE_DIR/defaults_calls"
 cat "$FAKE_DIR/prefs" 2>/dev/null
 FAKE
@@ -950,4 +954,89 @@ leftovers() { # <n>: processes still naming call n's temp folder
   run_hook "$(push)"
   [ "$(decision)" = allow ]
   [ "$(jq -r 'has("session")' "$FAKE_DIR/open_args.json")" = false ]
+}
+
+# --------------------------------------------------------------------------
+# The review card slides into place, unless I've asked for no motion.
+# --------------------------------------------------------------------------
+
+card_slide() { spec 1 | jq -r '.card.slide'; }
+
+@test "slide: the card is told to slide, by key and by Enter" {
+  card '{"choice":"allow"}'
+  answer 0.05 '{"choice":"review"}'
+  run_hook "$(push)"
+  [ "$(decision)" = allow ]
+  [ "$(card_slide)" = true ]                                  # for the key, in the palette's spec
+  [ "$(jq -r '.slide' "$FAKE_DIR/open_args.json")" = true ]   # for Enter, to the script
+}
+
+@test "slide: none with Rex's animations off" {
+  echo off > "$FAKE_DIR/pref-Workspace.animationStyle"
+  card '{"choice":"allow"}'
+  answer 0.05 '{"choice":"review"}'
+  run_hook "$(push)"
+  [ "$(card_slide)" = false ]
+  [ "$(jq -r '.slide' "$FAKE_DIR/open_args.json")" = false ]
+}
+
+@test "slide: Rex's other animation styles keep it" {
+  echo natural > "$FAKE_DIR/pref-Workspace.animationStyle"
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(card_slide)" = true ]
+}
+
+@test "slide: none when macOS is set to reduce motion" {
+  echo 1 > "$FAKE_DIR/pref-reduceMotion"
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(card_slide)" = false ]
+}
+
+@test "slide: REX_APPROVE_SLIDE=0 turns it off" {
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)" REX_APPROVE_SLIDE=0
+  [ "$(decision)" = allow ]
+  [ "$(card_slide)" = false ]
+}
+
+@test "slide: a bad REX_APPROVE_SLIDE turns the hook off" {
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)" REX_APPROVE_SLIDE=yes
+  [ "$(decision)" = silent ]
+  [ "$(palettes)" = 0 ]
+}
+
+
+slid() { # wait a moment for the slide script: the hook starts it and moves on
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e "$FAKE_DIR/slide_args.json" ] && return 0; sleep 0.1; done
+  return 1
+}
+LOW='"slide":{"session_id":"session:0a0a","layer_id":"layer:1","bounds":[0.14,0.18,0.72,0.62]}'
+
+@test "slide: a card the key opened low is slid up, in its session" {
+  card '{"choice":"allow"}'
+  answer 0.05 '{"choice":"review_open","card_block":"block:card",'"$LOW"'}'
+  run_hook "$(push)"
+  [ "$(decision)" = allow ]
+  slid
+  [ "$(jq -c . "$FAKE_DIR/slide_args.json")" = '{"layer_id":"layer:1","bounds":[0.14,0.18,0.72,0.62]}' ]
+  grep 'slide-card.lua' "$FAKE_DIR/calls" | grep -q -- '--session=session:0a0a'
+}
+
+@test "slide: a card the key opened in place is left alone" {
+  card '{"choice":"allow"}'
+  answer 0.05 '{"choice":"review_open","card_block":"block:card"}'
+  run_hook "$(push)"
+  [ "$(decision)" = allow ]
+  ! grep -q 'slide-card.lua' "$FAKE_DIR/calls"
+}
+
+@test "slide: a session that isn't a session ID is never slid in" {
+  card '{"choice":"allow"}'
+  answer 0.05 '{"choice":"review_open","card_block":"block:card","slide":{"session_id":"--all","layer_id":"layer:1","bounds":[0,0,1,1]}}'
+  run_hook "$(push)"
+  [ "$(decision)" = allow ]
+  ! grep -q 'slide-card.lua' "$FAKE_DIR/calls"
 }

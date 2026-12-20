@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.10 (2026-12-20)
+
+The review card slides up into place. It opens about 16 px low and moves up
+in eight small steps that ease out, over about an eighth of a second. Moving
+a float doesn't resize its terminal, so the card isn't redrawn on the way.
+
+- It slides however it was opened: by ⌘R or ⌘Y, or by Enter on a row.
+- No slide when Rex's Animation Style is off, when macOS is set to reduce
+  motion, or with `REX_APPROVE_SLIDE=0`.
+- Rex's config Lua has no timers, so a card ⌘R opens is slid by a script the
+  hook runs, `scripts/slide-card.lua`.
+
 ## 0.1.9 (2026-12-20)
 
 Enter on a review row opens the card with no shell first when Claude's pane

@@ -58,6 +58,7 @@ ARM_MS=${REX_APPROVE_ARM_MS:-800}      # faster answers count as a stray key
 PICK_TIMEOUT=${REX_APPROVE_TIMEOUT:-1800}
 BUSY_S=${REX_APPROVE_BUSY_S:-2}        # wait while another palette is open
 SHOW_ACTIVE=${REX_APPROVE_ACTIVE:-0}      # 1: a palette even over Claude's own pane
+SLIDE=${REX_APPROVE_SLIDE:-1}             # 0: the review card appears in place, no slide
 PALETTE_CLOSE_S=0.3                       # how long the palette takes to close
 
 # Claude shows a main agent's ask in its pane a few ms before it runs this
@@ -71,6 +72,7 @@ for n in "$ROW_EM" "$MAXROWS" "$ARM_MS" "$PICK_TIMEOUT"; do
 done
 case $BUSY_S in '' | *[!0-9.]* | *.*.*) exit 0 ;; esac
 case $SHOW_ACTIVE in 0 | 1) ;; *) exit 0 ;; esac
+case $SLIDE in 0 | 1) ;; *) exit 0 ;; esac
 WATCH_S=$((PICK_TIMEOUT + 100))           # outlives the palette, not the hook
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -168,6 +170,16 @@ shown_session() { # [bundle]
     jq -r '.sessionID // empty | select(test("\\Asession:[0-9a-f-]+\\z"))' 2>/dev/null
 }
 
+# Should the review card slide into place? Not when I've turned Rex's
+# animations off, or asked macOS to reduce motion.
+card_slides() {
+  local bundle
+  [ "$SLIDE" = 1 ] || return 1
+  bundle=$(rex_in_front)
+  [ "$(defaults read "${bundle:-com.superlogical.rex}" Workspace.animationStyle 2>/dev/null)" != off ] || return 1
+  [ "$(defaults read com.apple.universalaccess reduceMotion 2>/dev/null)" != 1 ]
+}
+
 pane_active() {
   local bundle shown
   bundle=$(rex_in_front)
@@ -234,6 +246,9 @@ agent_type=$(printf '%s' "$input" | jq -r 'if .agent_id then .agent_type // "sub
 # The review card answers with one JSON line through a FIFO. The hook holds the
 # FIFO open from here on (fd 9), so the card's write never blocks, and the
 # answer waits in the FIFO until the hook reads it.
+slide=false
+card_slides && slide=true
+
 review=false
 if command -v python3 >/dev/null 2>&1 && mkfifo "$tmp/answer" && exec 9<>"$tmp/answer" &&
    printf '%s' "$input" | jq -c --arg pane "$pane" --arg label "$label" --arg session "$session" \
@@ -246,6 +261,7 @@ spec_for() { # <retry: true|false>
     --arg pane "$pane" --arg label "$label" --arg session "$session" --argjson ask "$ask" \
     --argjson em "$ROW_EM" --argjson maxrows "$MAXROWS" \
     --argjson timeout "$PICK_TIMEOUT" --argjson retry "$1" --argjson review "$review" \
+    --argjson slide "$slide" \
     --arg card_input "$tmp/input.json" --arg card_fifo "$tmp/answer" --arg alive "$tmp/alive" 2>/dev/null
 }
 
@@ -300,6 +316,19 @@ await_card() {
   esac
 }
 
+# A card ⌘R opened sits a little low, waiting to slide up. Rex's config Lua
+# has no timers, so scripts/slide-card.lua does the moves. It runs beside the
+# wait for my answer and ends by itself.
+slide_card() {
+  local session
+  session=$(jq -r '.slide.session_id // empty | strings
+    | select(test("\\Asession:[0-9a-f-]+\\z"))' "$tmp/out.json" 2>/dev/null)
+  [ -n "$session" ] || return 0
+  jq -c '.slide | {layer_id, bounds}' "$tmp/out.json" > "$tmp/slide.json" 2>/dev/null || return 0
+  "$REX" do "$root/scripts/slide-card.lua" --args "@$tmp/slide.json" "--session=$session" --for 2s \
+    >/dev/null 2>&1 9>&- &
+}
+
 # The review card for a row picked with the mouse or Enter. That pick ran
 # outside the app, so it doesn't know my session. scripts/open-card.lua opens
 # the card in the session the Mac app shows, when that can be read. Otherwise
@@ -311,8 +340,8 @@ review_card() {
   sleep "$PALETTE_CLOSE_S"
   shown=$(shown_session "$(rex_in_front)")
   jq -cn --arg card "$root/lib/card.py" --arg input "$tmp/input.json" --arg fifo "$tmp/answer" \
-    --arg session "$shown" \
-    '{card: $card, input: $input, fifo: $fifo}
+    --arg session "$shown" --argjson slide "$slide" \
+    '{card: $card, input: $input, fifo: $fifo, slide: $slide}
      + (if $session != "" then {session: $session} else {} end)' > "$tmp/open.json"
   # The script can only open a float in the session it runs against, so it
   # runs against the one the app shows. Not knowing that, it listens to every
@@ -359,6 +388,7 @@ while still_asking; do
       msg=$(jq -r '.message // empty' "$tmp/out.json" 2>/dev/null)
       emit_deny "${msg:-I said no in the Rex palette.}" ;;
     review_open)   # ⌘R already opened the card where I am
+      slide_card
       await_card "$card_block" ;;
     review | row_*)   # the review row, or the command itself: show me all of it
       if [ "$review" = true ]; then review_card; else show_pane; fi ;;

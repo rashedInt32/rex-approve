@@ -29,7 +29,7 @@ end
 
 local function world()
   local w = { actions = {}, binds = {}, unbinds = {}, queued = {}, focused = {},
-              layers = {}, performed = {}, specs = {} }
+              layers = {}, performed = {}, specs = {}, timers = {}, moves = {} }
   hook_lives(true)
   rex = {   -- luacheck: ignore
     action = function(a) w.actions[a.name] = a end,
@@ -44,7 +44,7 @@ local function world()
       focus_block = function(t) w.focused[#w.focused + 1] = t end,
       new_layer = function(t)
         w.layers[#w.layers + 1] = t
-        return { block_ids = { "block:card" } }
+        return { layer_id = "layer:card", block_ids = { "block:card" } }
       end,
     },
     layout = { block = function(t) return t end },
@@ -52,6 +52,8 @@ local function world()
     call = function(method, args)
       if method == "client.perform" then
         w.performed[#w.performed + 1] = args
+      elseif method == "session.resize_layer" then
+        w.moves[#w.moves + 1] = args
       end
     end,
   }
@@ -318,6 +320,49 @@ CASES.a_spec_without_an_alive_file_is_refused = function()
   w.specs[key].alive = nil
   local _, r = coroutine.resume(coroutine.create(w.actions.rex_approve.run), CLAUDE, { spec = key })
   eq(r.why, "bad_spec", "why")
+end
+
+-- The card's files, with the hook's word on sliding.
+local function card_that_slides(yes)
+  return { input = CARD_FILES.input, fifo = CARD_FILES.fifo, slide = yes }
+end
+
+CASES.with_the_hooks_word_the_card_opens_low_to_slide = function()
+  local w = world()
+  local co = open(w, spec(w, { card = card_that_slides(true) }))
+  press(w, "r")
+  local at = w.layers[1].bounds
+  eq(at[2] > 0.18, true, "the float opens below its place")
+  eq(at[1] == 0.14 and at[3] == 0.72 and at[4] == 0.62, true, "at the card's size, so nothing resizes")
+  -- The config's Lua has no timers: the hook is told what to slide, and where to.
+  eq(#w.moves, 0, "moves made here")
+  local r = close(co, nil, "cancelled")
+  eq(r.choice, "review_open", "choice")
+  eq(r.slide.session_id, "session:mine", "the session to slide it in")
+  eq(r.slide.layer_id, "layer:card", "the float to slide")
+  eq(r.slide.bounds[2], 0.18, "the place it ends in")
+end
+
+CASES.without_the_hooks_word_the_card_opens_in_place = function()
+  for _, card in ipairs({ card_that_slides(false), CARD_FILES, card_that_slides("true") }) do
+    local w = world()
+    local co = open(w, spec(w, { card = card }))
+    press(w, "r")
+    eq(w.layers[1].bounds[2], 0.18, "the float opens in its place")
+    local r = close(co, nil, "cancelled")
+    eq(r.choice, "review_open", "choice")
+    eq(r.slide, nil, "nothing for the hook to slide")
+  end
+end
+
+CASES.a_card_that_did_not_open_has_nothing_to_slide = function()
+  local w = world()
+  rex.session.new_layer = function() return nil end   -- luacheck: ignore
+  local co = open(w, spec(w, { card = card_that_slides(true) }))
+  press(w, "r")
+  local r = close(co, nil, "cancelled")
+  eq(r.choice, "review", "left to the hook")
+  eq(r.slide, nil, "nothing to slide")
 end
 
 local name = arg[1]

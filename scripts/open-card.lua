@@ -15,7 +15,8 @@
 --           itself (Rex for Mac 1.0.1). So this hands the float to the app,
 --           and once the app has taken it, tells the app to select the
 --           session again. That makes the app give its focused pane, the
---           float, the keyboard.
+--           float, the keyboard. With "slide": true the float opens a little
+--           low and slides up into place.
 --   shell   Without S, this asks the Mac app for a New Floating Pane: the app
 --           opens it where I am, with the keyboard. Then it types the card's
 --           command into that pane's shell. The cost: the shell and the typed
@@ -63,15 +64,21 @@ local function is_my_float(session_id, block_id)
 end
 
 local CARD_BOUNDS = { 0.14, 0.18, 0.72, 0.62 }   -- x, y, width, height, as in init.lua
+local SLIDE = { rise = 0.015, steps = 8, gap = 0.016 }   -- the slide up, as in init.lua
 local TAKEN_S = 0.5                             -- longest wait for the app to take the float
+
+local function bounds_at(lift)   -- the card's place, lift (0 to 1) of the way down the slide
+  return { CARD_BOUNDS[1], CARD_BOUNDS[2] + SLIDE.rise * lift, CARD_BOUNDS[3], CARD_BOUNDS[4] }
+end
 
 local done = false
 
 -- direct: a float of the card's own, in the session the app shows.
 local function open_direct(session_id)
+  local slides = args.slide == true   -- the hook's word: not with animations off
   local ok, layer = pcall(rex.session.new_layer, {
     session_id = session_id,
-    bounds     = CARD_BOUNDS,
+    bounds     = bounds_at(slides and 1 or 0),
     focus      = true,
     layout     = rex.layout.block{
       flavor  = "com.superlogical.terminal.shell",
@@ -86,13 +93,29 @@ local function open_direct(session_id)
   -- script ends.
   pcall(rex.call, "session.disown_block", { session_id = session_id, block_ids = { block_id } })
 
+  local function finish()
+    print(rex.json.encode({ session_id = session_id, block_id = block_id, via = "direct" }))
+    rex.stop(0)
+  end
+
+  -- The card opened a little low. Slide it up into place, easing out. Moving
+  -- a float doesn't resize its terminal, so the card isn't redrawn on the way.
+  local function slide_up()
+    for i = 1, SLIDE.steps do
+      rex.after((i - 1) * SLIDE.gap, function()
+        pcall(rex.call, "session.resize_layer", { session_id = session_id, layer_id = layer.layer_id,
+          bounds = bounds_at((1 - i / SLIDE.steps) ^ 3) })
+        if i == SLIDE.steps then finish() end
+      end)
+    end
+  end
+
   local function give_keyboard()
     if done then return end
     done = true
     rex.call("client.perform", { client_id = mac, action = "session.select",
       args = { session_id = session_id } })
-    print(rex.json.encode({ session_id = session_id, block_id = block_id, via = "direct" }))
-    rex.stop(0)
+    if slides and layer.layer_id then slide_up() else finish() end
   end
   -- The app owns the float once it has drawn it. Selecting sooner does nothing.
   rex.on("block_owner_changed", function(_, ev)

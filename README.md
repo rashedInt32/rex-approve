@@ -153,7 +153,7 @@ require("extensions.rex-approve").setup({ modifier = "ctrl" })
 ```
 
 The hook reads these from its environment. Each must be a whole number, except
-`REX_APPROVE_BUSY_S`, and `REX_APPROVE_ACTIVE` is 0 or 1. Any other value
+`REX_APPROVE_BUSY_S`, and `REX_APPROVE_ACTIVE` and `REX_APPROVE_SLIDE` are 0 or 1. Any other value
 turns the hook off, so Claude asks in its pane as usual.
 
 | Variable | Default | Meaning |
@@ -164,6 +164,7 @@ turns the hook off, so Claude asks in its pane as usual.
 | `REX_APPROVE_TIMEOUT` | 1800 | Seconds the palette waits. Keep it under the hook's own timeout (1900) |
 | `REX_APPROVE_BUSY_S` | 2 | Wait between tries while another palette is open |
 | `REX_APPROVE_ACTIVE` | 0 | 1 opens the palette even over the pane I'm looking at |
+| `REX_APPROVE_SLIDE` | 1 | 0 opens the review card in place, with no slide |
 
 ## Limits
 
@@ -190,6 +191,11 @@ The check can't tell that I've left the Mac. If Claude's pane is on screen
 with Rex in front and I walk away, the phone gets no palette. Set
 `REX_APPROVE_ACTIVE=1` to get one every time.
 
+The review card opens about 16 px low and slides up into place, in about an
+eighth of a second. Rex can't animate a float for an extension, so the slide
+is eight small moves that ease out. It is off when Rex's Animation Style is
+off, when macOS is set to reduce motion, or with `REX_APPROVE_SLIDE=0`.
+
 The review card takes its colours from the pane. It asks the terminal for its
 background and text colours, then shades each of its own until it reads at
 4.5:1 or better, so it works in light themes and dark ones. A terminal that
@@ -208,6 +214,7 @@ One Claude palette shows at a time. Others wait their turn.
 | `init.lua` | The Rex side: `rex_approve` shows the palette, `rex_approve_key` takes the ⌘ keys, `rex_approve_check` checks the install. |
 | `scripts/watch.lua` | Closes the palette or card when the ask ends in Claude's pane. Event driven, no polling. |
 | `scripts/open-card.lua` | Opens the review card for a row picked outside the app: in the session the app shows, or else through the app's own floating pane. |
+| `scripts/slide-card.lua` | Slides a card that ⌘R opened up into place. |
 | `scripts/show-pane.lua` | Shows Claude's pane, for a row picked outside the app. |
 | `lib/card.py` | The review card. |
 

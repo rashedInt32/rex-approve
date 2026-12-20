@@ -8,6 +8,7 @@
 #   $review      true if the review card can open      $card_input, $card_fifo   the card's files
 #   $alive       a file that exists while the hook waits for an answer
 #   $session     the name of the Rex session that holds Claude's pane
+#   $slide       true if the review card should slide into place
 # $ask is "" for a subagent's ask, which Claude shows in its pane only after
 # the hook returns.
 #
@@ -70,7 +71,7 @@ def edges: sub("^ "; "␣") | sub(" $"; "␣");
     alive: $alive,
     allow: $ok,
     timeout: $timeout,
-    card: (if $review then {input: $card_input, fifo: $card_fifo} else null end),
+    card: (if $review then {input: $card_input, fifo: $card_fifo, slide: $slide} else null end),
     title: ((if $retry then "Too quick, read it first · " else "" end)
             + "Claude asks: " + ($label | shown)
             + (if $project != "" then " · " + ($project | shown) else "" end)

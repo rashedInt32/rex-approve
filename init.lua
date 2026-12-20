@@ -38,6 +38,10 @@ local DIR = extension_dir()
 local CARD = DIR .. "/lib/card.py"
 local SPEC_VERSION = 1                          -- the hook's spec format (lib/spec.jq)
 local CARD_BOUNDS = { 0.14, 0.18, 0.72, 0.62 }  -- x, y, width, height, as parts of the tab
+-- With the hook's word, the card opens this much low, as a part of the tab's
+-- height: about 16 px on a tall window. Then it slides up into place. Rex's
+-- config Lua has no timers, so the hook runs scripts/slide-card.lua for that.
+local RISE = 0.015
 local KEY_WINDOW_S = 2                          -- a key counts only for the close it caused
 local NOTE_TIMEOUT_S = 600
 
@@ -90,16 +94,24 @@ local function open_card(ctx, card)
   if type(card) ~= "table" or not ctx.session_id then return nil end
   local dir = hook_dir(card.input, "input%.json")
   if not dir or card.fifo ~= dir .. "/answer" then return nil end
+  -- The hook says whether to slide: not with animations off, or reduced motion.
+  local low = card.slide == true
   local layer = rex.session.new_layer{
     session_id = ctx.session_id,
-    bounds     = CARD_BOUNDS,
+    bounds     = low and { CARD_BOUNDS[1], CARD_BOUNDS[2] + RISE, CARD_BOUNDS[3], CARD_BOUNDS[4] }
+                 or CARD_BOUNDS,
     focus      = true,
     layout     = rex.layout.block{
       flavor  = "com.superlogical.terminal.shell",
       options = { command = { "/usr/bin/env", "python3", "-I", CARD, card.input, card.fifo } },
     },
   }
-  return layer and layer.block_ids and layer.block_ids[1]
+  local block_id = layer and layer.block_ids and layer.block_ids[1]
+  if not block_id then return nil end
+  -- A float that opened low: what the hook needs to slide it up.
+  local slide = low and layer.layer_id
+    and { session_id = ctx.session_id, layer_id = layer.layer_id, bounds = CARD_BOUNDS } or nil
+  return block_id, slide
 end
 
 rex.action{
@@ -121,7 +133,7 @@ rex.action{
     -- Rex closes the palette after this key and gives the keyboard back to the
     -- pane I was in. Actions queued here run after that, so they can move it.
     if choice == "review" then
-      ask.card_block = open_card(ctx, ask.spec.card)
+      ask.card_block, ask.card_slide = open_card(ctx, ask.spec.card)
       if ask.card_block then
         rex.client.queue("session.select", { session_id = ctx.session_id })
       end
@@ -159,7 +171,8 @@ rex.action{
       choice = mine.chosen
     end
 
-    local result = { card_block = mine.card_block }   -- so the hook can always close it
+    -- card_block: so the hook can always close it. slide: so it can slide it up.
+    local result = { card_block = mine.card_block, slide = mine.card_slide }
     if choice == nil then
       result.why = why
     elseif choice == "review" and mine.card_block then
