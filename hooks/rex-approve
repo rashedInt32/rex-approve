@@ -153,14 +153,26 @@ own_pane() { # <status-json>
 # Anything missing or unreadable reads as "not looking", and the palette
 # opens as it always did. That covers a hook on another machine than the app,
 # and an app that stops keeping that preference.
+# The frontmost app's bundle ID, if that app is Rex.
+rex_in_front() {
+  lsappinfo info -only bundleid "$(lsappinfo front 2>/dev/null)" 2>/dev/null |
+    sed -n 's/.*="\(com\.superlogical\.rex[A-Za-z0-9.-]*\)".*/\1/p' | head -n 1
+}
+
+# The session the Mac app shows, from the preferences of the Rex app <bundle>.
+# Prints nothing unless it reads as a session ID.
+shown_session() { # [bundle]
+  defaults export "${1:-com.superlogical.rex}" - 2>/dev/null |
+    plutil -extract 'Workspace\.lastFocusedSession' raw -o - - 2>/dev/null |
+    base64 -d 2>/dev/null |
+    jq -r '.sessionID // empty | select(test("\\Asession:[0-9a-f-]+\\z"))' 2>/dev/null
+}
+
 pane_active() {
   local bundle shown
-  bundle=$(lsappinfo info -only bundleid "$(lsappinfo front 2>/dev/null)" 2>/dev/null |
-    sed -n 's/.*="\(com\.superlogical\.rex[A-Za-z0-9.-]*\)".*/\1/p' | head -n 1)
+  bundle=$(rex_in_front)
   [ -n "$bundle" ] || return 1
-  shown=$(defaults export "$bundle" - 2>/dev/null |
-    plutil -extract 'Workspace\.lastFocusedSession' raw -o - - 2>/dev/null |
-    base64 -d 2>/dev/null | jq -r '.sessionID // empty' 2>/dev/null)
+  shown=$(shown_session "$bundle")
   [ -n "$shown" ] || return 1
   printf '%s' "$view" | jq -e --arg s "$shown" --arg b "$REX_BLOCK" '
     .session_id == $s and (.active_window_id as $w
@@ -289,14 +301,17 @@ await_card() {
 }
 
 # The review card for a row picked with the mouse or Enter. That pick ran
-# outside the app, so it doesn't know my session: scripts/open-card.lua asks
-# the app for a float where I am and starts the card in it.
+# outside the app, so it doesn't know my session. scripts/open-card.lua opens
+# the card in the session the Mac app shows, when that can be read. Otherwise
+# it asks the app for a float where I am, and starts the card in its shell.
 review_card() {
   # Let the palette finish closing first: as it closes, the app gives the
   # keyboard back to the pane I was in, and a float opened before that loses it.
   sleep "$PALETTE_CLOSE_S"
-  jq -cn --arg card "$root/lib/card.py" --arg input "$tmp/input.json" \
-    --arg fifo "$tmp/answer" '{card: $card, input: $input, fifo: $fifo}' > "$tmp/open.json"
+  jq -cn --arg card "$root/lib/card.py" --arg input "$tmp/input.json" --arg fifo "$tmp/answer" \
+    --arg session "$(shown_session "$(rex_in_front)")" \
+    '{card: $card, input: $input, fifo: $fifo}
+     + (if $session != "" then {session: $session} else {} end)' > "$tmp/open.json"
   block=$("$REX" do "$root/scripts/open-card.lua" --args "@$tmp/open.json" --all --for 5s \
             2>/dev/null 9>&- | grep '^{' | tail -1 | jq -r '.block_id // empty' 2>/dev/null)
   [ -n "$block" ] && await_card "$block"

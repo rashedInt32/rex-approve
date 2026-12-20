@@ -172,9 +172,11 @@ card finds me differently:
 
 - **⌘R runs inside the app.** The app knows my session, and the card opens
   there with the keyboard.
-- **A review row picked with Enter or the mouse runs outside the app.** It asks
-  the app for a New Floating Pane, which opens where I am, and starts the card
-  in it. The pane's shell shows for about 0.2 s first.
+- **A review row picked with Enter or the mouse runs outside the app.** The
+  hook reads the session the Mac app shows from the app's preferences, opens
+  the card there, and has the app give it the keyboard. If that can't be
+  read, it asks the app for a New Floating Pane and starts the card in its
+  shell, and the shell shows for a moment first.
 - **"Open in the pane" picked with Enter or the mouse** may not switch
   sessions in Rex for Mac 1.0.1. ⌘G always does.
 
@@ -205,7 +207,7 @@ One Claude palette shows at a time. Others wait their turn.
 | `lib/spec.jq` | The palette rows for one ask, and what the hook may accept back. |
 | `init.lua` | The Rex side: `rex_approve` shows the palette, `rex_approve_key` takes the ⌘ keys, `rex_approve_check` checks the install. |
 | `scripts/watch.lua` | Closes the palette or card when the ask ends in Claude's pane. Event driven, no polling. |
-| `scripts/open-card.lua` | Opens the review card for a row picked outside the app. |
+| `scripts/open-card.lua` | Opens the review card for a row picked outside the app: in the session the app shows, or else through the app's own floating pane. |
 | `scripts/show-pane.lua` | Shows Claude's pane, for a row picked outside the app. |
 | `lib/card.py` | The review card. |
 

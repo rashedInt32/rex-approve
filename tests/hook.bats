@@ -68,6 +68,7 @@ case "$1 $2" in
   "do "*open-card.lua)
     [ -f "$d/card_fails" ] && { echo '{"error":"no Rex app on a Mac"}'; exit 1; }
     cp "$(jq -r '.input' "$(argsfile "$@")")" "$d/card_input.json" 2>/dev/null   # what the card is given
+    cp "$(argsfile "$@")" "$d/open_args.json"
     card_answers "$(jq -r '.fifo' "$(argsfile "$@")")"
     echo 'listening: 1 handler, every session; Ctrl-C to stop'
     echo '{"block_id":"block:card","session_id":"session:s"}'
@@ -130,17 +131,17 @@ card() { printf '%s\n' "$1" > "$FAKE_DIR/card_answer"; }
 # then breaks one of the three.
 looking() {
   echo com.superlogical.rex > "$FAKE_DIR/front"
-  shows session:mine
+  shows session:0a0a
   view window:w block:test
 }
 shows() { printf '{"sessionID":"%s"}' "$1" | base64 > "$FAKE_DIR/prefs"; }
 view() { # <active window> <focused pane of window:w>
-  jq -cn --arg a "$1" --arg b "$2" '{session_id: "session:mine", active_window_id: $a,
+  jq -cn --arg a "$1" --arg b "$2" '{session_id: "session:0a0a", active_window_id: $a,
     windows: [{window_id: "window:w", focused_block_id: $b},
               {window_id: "window:other", focused_block_id: "block:elsewhere"}]}' > "$FAKE_DIR/view.json"
 }
 palettes() { cat "$FAKE_DIR/n" 2>/dev/null || echo 0; }   # how many palettes opened
-in_session() { jq -cn --arg l "$1" '{session_id: "session:mine", label: $l}' > "$FAKE_DIR/view.json"; }
+in_session() { jq -cn --arg l "$1" '{session_id: "session:0a0a", label: $l}' > "$FAKE_DIR/view.json"; }
 
 # run_hook <input-json> [env...]: run the hook with the fake rex
 run_hook() {
@@ -770,7 +771,7 @@ leftovers() { # <n>: processes still naming call n's temp folder
 
 @test "active: another session on screen gets the palette" {
   looking
-  shows session:other
+  shows session:0b0b
   answer 0.05 '{"choice":"allow"}'
   run_hook "$(push)"
   [ "$(decision)" = allow ]
@@ -901,4 +902,47 @@ leftovers() { # <n>: processes still naming call n's temp folder
   [ "$(decision)" = allow ]
   [ "$(jq -r '.session' "$FAKE_DIR/card_input.json")" = 'API WORK' ]
   [ "$(jq -r '.pane' "$FAKE_DIR/card_input.json")" = 'API REFACTOR' ]
+}
+
+# --------------------------------------------------------------------------
+# A review row picked with Enter opens the card in the session I'm looking at.
+# --------------------------------------------------------------------------
+
+@test "card: Enter on a review row opens the card in the session the app shows" {
+  echo com.superlogical.rex > "$FAKE_DIR/front"
+  shows session:0b0b
+  card '{"choice":"allow"}'
+  answer 0.05 '{"choice":"review"}'
+  run_hook "$(push)"
+  [ "$(decision)" = allow ]
+  [ "$(jq -r '.session' "$FAKE_DIR/open_args.json")" = session:0b0b ]
+}
+
+@test "card: with Rex behind another app, the card still opens in the session the app shows" {
+  echo com.google.Chrome > "$FAKE_DIR/front"
+  shows session:0b0b
+  card '{"choice":"allow"}'
+  answer 0.05 '{"choice":"review"}'
+  run_hook "$(push)"
+  [ "$(decision)" = allow ]
+  [ "$(jq -r '.session' "$FAKE_DIR/open_args.json")" = session:0b0b ]
+  grep -q '^export com.superlogical.rex -$' "$FAKE_DIR/defaults_calls"
+}
+
+@test "card: with no session to read, the app's own floating pane is asked for" {
+  card '{"choice":"allow"}'
+  answer 0.05 '{"choice":"review"}'
+  run_hook "$(push)"
+  [ "$(decision)" = allow ]
+  [ "$(jq -r 'has("session")' "$FAKE_DIR/open_args.json")" = false ]
+}
+
+@test "card: a preference that isn't a session ID is never passed on" {
+  echo com.superlogical.rex > "$FAKE_DIR/front"
+  shows 'session:0b0b"; os.execute("x")'
+  card '{"choice":"allow"}'
+  answer 0.05 '{"choice":"review"}'
+  run_hook "$(push)"
+  [ "$(decision)" = allow ]
+  [ "$(jq -r 'has("session")' "$FAKE_DIR/open_args.json")" = false ]
 }

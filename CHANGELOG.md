@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.8 (2026-12-20)
+
+A review row picked with Enter or the mouse no longer shows a shell first.
+The card used to be typed into a new floating pane's shell, so the prompt and
+the command showed for about half a second. The hook now reads the session
+the Mac app shows, as it does for the active pane check, and opens the card
+there directly. The old way stays as the fallback.
+
 ## 0.1.7 (2026-12-20)
 
 The review card reads in a light theme. Its colours were fixed, and chosen
