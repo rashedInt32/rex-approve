@@ -25,9 +25,13 @@ CARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "ca
 LATER = '{"choice": "later"}'
 
 
-def run(request, script, rows=30, cols=100):
+LIGHT_BG = b"\x1b]11;rgb:fbfb/f3f3/dcdc\x1b\\"   # a cream background, as a terminal reports it
+
+
+def run(request, script, rows=30, cols=100, colors=None):
     """Returns (answer, screen): the card's answer, or LATER if it never
-    answered and was closed, and everything it drew."""
+    answered and was closed, and everything it drew. colors is what the
+    terminal answers when the card asks for its background."""
     d = tempfile.mkdtemp(prefix="rex-approve.")
     try:
         path, fifo = os.path.join(d, "input.json"), os.path.join(d, "answer")
@@ -58,6 +62,8 @@ def run(request, script, rows=30, cols=100):
                     return
                 if not chunk:
                     return
+                if colors and b"\x1b]11;?" in chunk:
+                    os.write(fd, colors)
                 screen.append(chunk.decode("utf-8", "replace"))
 
         threading.Thread(target=drain, daemon=True).start()
@@ -181,6 +187,47 @@ def focus_banner():
 
 
 CASES["losing_focus_shows_a_banner"] = focus_banner
+
+
+def uses(screen, r, g, b):
+    return "38;2;%d;%d;%dm" % (r, g, b) in screen
+
+
+def light_background():
+    """On a light background the card uses dark text, not the near-white it
+    uses on a dark one."""
+    _, screen = run(SHORT, [(1.0, "\x1b")], colors=LIGHT_BG)
+    ok = uses(screen, 0x1F, 0x23, 0x28) and not uses(screen, 0xE6, 0xED, 0xF3)
+    return ok, "dark text" if ok else "the dark-theme text colour"
+
+
+def dark_background():
+    _, screen = run(SHORT, [(1.0, "\x1b")], colors=b"\x1b]11;rgb:0101/1717/2727\x07")
+    ok = uses(screen, 0xE6, 0xED, 0xF3)
+    return ok, "light text" if ok else "not the dark-theme text colour"
+
+
+def no_colour_answer():
+    """A terminal that says nothing gets the theme's own named colours."""
+    _, screen = run(SHORT, [(1.0, "\x1b")])
+    ok = "\x1b[39m" in screen and "38;2;" not in screen
+    return ok, "named colours" if ok else "fixed colours"
+
+
+CASES["a_light_background_gets_dark_text"] = light_background
+CASES["a_dark_background_gets_light_text"] = dark_background
+CASES["no_colour_answer_uses_the_themes_colours"] = no_colour_answer
+# A colour report has d and g in it. Late, or in pieces, it must never answer.
+CASES["a_late_colour_report_answers_nothing"] = \
+    lambda: answer_is([(1.0, LIGHT_BG)], LATER)
+CASES["a_colour_report_in_pieces_answers_nothing"] = \
+    lambda: answer_is([(1.0, b"\x1b]11;r"), (1.05, b"g"), (1.1, b"b:fbfb/f3f3/"),
+                       (1.15, b"d"), (1.2, b"cdc\x07")], LATER)
+CASES["keys_work_after_a_late_colour_report"] = \
+    lambda: answer_is([(1.0, LIGHT_BG), (1.3, "y")], '{"choice": "allow"}')
+# Half a report that never ends is dropped, and the next key is a key again.
+CASES["keys_work_after_half_a_colour_report"] = \
+    lambda: answer_is([(1.0, b"\x1b]11;rgb:fb"), (1.6, "n")], '{"choice": "deny"}')
 
 
 if __name__ == "__main__":

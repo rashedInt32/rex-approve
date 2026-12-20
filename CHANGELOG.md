@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.7 (2026-12-20)
+
+The review card reads in a light theme. Its colours were fixed, and chosen
+for a dark background: on a cream one the labels were near white, and the
+lime, cyan and pink were too pale.
+
+- The card asks the terminal for its background and text colours, and shades
+  every colour until it reads on that background at 4.5:1 or better (WCAG AA).
+  The warning block stands out from the page at 3:1 or better.
+- A terminal that doesn't answer gets the theme's own named colours.
+- A colour report that arrives late, or in pieces, is never taken for keys.
+  Its letters include `d` and `g`.
+- The dots between session, pane and folder in the header were highlighted
+  as odd characters. They are the card's own, and no longer are.
+
 ## 0.1.6 (2026-12-19)
 
 The palette's title names the Rex session that asks, after the project

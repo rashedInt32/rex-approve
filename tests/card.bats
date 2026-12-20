@@ -124,6 +124,65 @@ keys() { run python3 -I "$KEYS" "$1"; [ "$status" -eq 0 ] || { echo "$output" >&
 @test "keys: paging shows every line before y"      { keys paging_shows_every_line; }
 @test "keys: backspace removes a whole character"   { keys backspace_removes_a_whole_character; }
 
+@test "keys: a light background gets dark text"     { keys a_light_background_gets_dark_text; }
+@test "keys: a dark background gets light text"     { keys a_dark_background_gets_light_text; }
+@test "keys: no colour answer uses the theme's own" { keys no_colour_answer_uses_the_themes_colours; }
+@test "keys: a late colour report answers nothing"  { keys a_late_colour_report_answers_nothing; }
+@test "keys: a colour report in pieces answers nothing" { keys a_colour_report_in_pieces_answers_nothing; }
+@test "keys: keys work after a late colour report"  { keys keys_work_after_a_late_colour_report; }
+@test "keys: keys work after half a colour report"  { keys keys_work_after_half_a_colour_report; }
+
+# --------------------------------------------------------------------------
+# Colours read on any background (WCAG AA).
+# --------------------------------------------------------------------------
+
+@test "contrast: every colour reads at 4.5:1 or better on any background" {
+  # Greys from black to white, and some real theme backgrounds.
+  for bg in $(printf '%02X%02X%02X ' $(for v in 0 17 34 51 68 85 102 117 119 136 153 170 187 204 221 238 255; do echo $v $v $v; done)) \
+            FBF3DC FDF6E3 EFF1F5 011727 1E1E2E 282A36 002B36; do
+    run python3 -I "$CARD" --palette "$bg"
+    [ "$status" -eq 0 ]
+    low=$(printf '%s\n' "$output" | awk '$1 != "warn" && $3 < 4.5 { print }')
+    [ -z "$low" ] || { echo "on $bg: $low" >&2; return 1; }
+  done
+}
+
+@test "contrast: the warning block stands out from the page at 3:1 or better" {
+  for bg in FFFFFF FBF3DC 808080 011727 000000; do
+    [ "$(python3 -I "$CARD" --palette "$bg" | awk '$1 == "warn" && $3 >= 3.0' | wc -l | tr -d ' ')" = 1 ]
+  done
+}
+
+@test "contrast: a light page gets darker hues than a dark page" {
+  [ "$(python3 -I "$CARD" --palette FBF3DC | awk '$1 == "lime" { print $2 }')" = 3F7D0C ]
+  [ "$(python3 -I "$CARD" --palette 011727 | awk '$1 == "lime" { print $2 }')" = AEF455 ]
+}
+
+@test "contrast: the pane's own text colour is used for text" {
+  [ "$(python3 -I "$CARD" --palette FBF3DC 4B3F34 | awk '$1 == "text" { print $2 }')" = 4B3F34 ]
+  # A text colour too faint for the page is darkened until it reads.
+  python3 -I "$CARD" --palette FFFFFF CCCCCC | awk '$1 == "text" && $3 >= 4.5 { ok = 1 } END { exit !ok }'
+}
+
+# The card's own dots between session, pane and folder are not odd text. A
+# dot of the same kind inside a pane's title still is.
+header_marks() { # <pane title>: how many characters of the header line are highlighted
+  python3 -I -B - "$CARD" "$1" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("card", sys.argv[1]); card = importlib.util.module_from_spec(spec); spec.loader.exec_module(card)
+rows = card.Card({"tool_name": "Bash", "cwd": "/p", "session": "API WORK", "pane": sys.argv[2], "tool_input": {"command": "ls"}}).head(80)
+print(sum(r.count(card.WARN) for r in rows))
+PY
+}
+
+@test "the header's own dots are not highlighted" {
+  [ "$(header_marks 'Fix the retry')" = 0 ]
+}
+
+@test "an odd character in the pane's title is still highlighted" {
+  [ "$(header_marks 'Fix · the retry')" = 1 ]
+}
+
 @test "the header names the ask the way Claude does" {
   out=$(render '{"tool_name":"Edit","label":"Update","cwd":"/p","tool_input":{"file_path":"/p/a.ts","old_string":"a","new_string":"b"}}')
   printf '%s\n' "$out" | grep -qx '  ● Claude asks: Update'

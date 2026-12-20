@@ -17,11 +17,16 @@ It won't take an answer I didn't mean:
     the float is too small or resizes, I have to see it again.
   * If the float loses the keyboard, a banner says so.
 
+Its colours follow the pane. It asks the terminal for its background and text
+colours, then shades every colour until it reads on that background at 4.5:1
+or better (WCAG AA). So it reads in a light theme and in a dark one.
+
 It writes one JSON answer to the FIFO it was given, then exits, and the float
 closes with it.
 
   python3 -I card.py INPUT.json FIFO          (the float)
   python3 -I card.py --render INPUT.json [COLS] (plain-text preview, tests)
+  python3 -I card.py --palette BG [FG]          (the colours for a background, tests)
 """
 import difflib
 import itertools
@@ -39,17 +44,103 @@ import unicodedata
 ARM_S = 0.6           # quiet time before keys count
 WHY_ROWS = 2          # most rows Claude's own note about the request may take
 FOCUS_IN, FOCUS_OUT = b"\x1b[I", b"\x1b[O"   # DEC 1004 focus reports
+QUERY_S = 0.15        # longest wait for the terminal's colours
+HOLD_S = 0.3          # longest wait for the rest of a colour report cut in two
+READS = 4.5           # least contrast for text, as a ratio (WCAG AA)
+STANDS_OUT = 3.0      # least contrast for the warning block against the page
 
-
-def rgb(hexcode, layer=38):
-    r, g, b = (int(hexcode[i:i + 2], 16) for i in (0, 2, 4))
-    return "\x1b[%d;2;%d;%d;%dm" % (layer, r, g, b)
-
+# The terminal's answer to "what is your text (10) or background (11) colour?"
+COLOR_REPORT = re.compile(
+    rb"\x1b\]1([01]);rgb:([0-9a-fA-F]{1,4})/([0-9a-fA-F]{1,4})/([0-9a-fA-F]{1,4})(?:\x07|\x1b\\)")
+COLOR_REPORT_START = re.compile(rb"\x1b\][0-9;:/a-zA-Z]*$")   # one cut off by the end of a read
 
 RESET, BOLD, ITALIC = "\x1b[0m", "\x1b[1m", "\x1b[3m"
-VIOLET, LIME, PINK = rgb("BF82FF"), rgb("AEF455"), rgb("FF8FB1")
-CYAN, MUTED, TEXT = rgb("7FDBFF"), rgb("6B7A8F"), rgb("E6EDF3")
-WARN = rgb("FFD166", 48) + rgb("1B1B1B")
+BLACK, WHITE = (0x1B, 0x1B, 0x1B), (0xFF, 0xFF, 0xFF)
+
+# The hues to start from, for a dark background and for a light one.
+# set_palette shades each until it reads on the real background.
+ON_DARK = {"violet": "BF82FF", "lime": "AEF455", "pink": "FF8FB1", "cyan": "7FDBFF",
+           "muted": "6B7A8F", "text": "E6EDF3", "warn": "FFD166"}
+ON_LIGHT = {"violet": "7C3AED", "lime": "3F7D0C", "pink": "C2255C", "cyan": "0B7285",
+            "muted": "6B7280", "text": "1F2328", "warn": "B45309"}
+
+
+def triple(hexcode):
+    return tuple(int(hexcode[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def sgr(color, layer=38):
+    return "\x1b[%d;2;%d;%d;%dm" % ((layer,) + tuple(color))
+
+
+def luminance(color):
+    """Relative luminance, as WCAG defines it."""
+    def channel(v):
+        v /= 255.0
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    r, g, b = (channel(v) for v in color)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast(a, b):
+    la, lb = luminance(a), luminance(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+
+def is_light(bg):
+    """Does black read better than white on it?"""
+    return contrast((0, 0, 0), bg) >= contrast((255, 255, 255), bg)
+
+
+def fit(color, bg, ratio):
+    """The nearest shade of color that reads on bg at ratio:1 or better. It
+    moves toward black on a light background and toward white on a dark one.
+    On a mid grey that no shade can reach, it gives the best there is."""
+    end = (0, 0, 0) if is_light(bg) else (255, 255, 255)
+    for step in range(0, 101, 2):
+        shade = tuple(round(c + (e - c) * step / 100.0) for c, e in zip(color, end))
+        if contrast(shade, bg) >= ratio:
+            return shade
+    return end
+
+
+def palette(bg, fg=None):
+    """The card's colours for a background, as {name: (r, g, b)}. The pane's
+    own text colour is used for text when the terminal reports one."""
+    base = ON_LIGHT if is_light(bg) else ON_DARK
+    out = {name: fit(triple(code), bg, READS) for name, code in base.items() if name != "warn"}
+    if fg is not None:
+        out["text"] = fit(fg, bg, READS)
+    out["warn"] = fit(triple(base["warn"]), bg, STANDS_OUT)
+    out["on_warn"] = max((BLACK, WHITE), key=lambda c: contrast(c, out["warn"]))
+    return out
+
+
+def set_palette(bg=None, fg=None):
+    """Choose the colours. Without a background to measure against, it uses
+    the theme's own named colours, which the theme chose to read on itself."""
+    global VIOLET, LIME, PINK, CYAN, MUTED, TEXT, WARN
+    if bg is None:
+        VIOLET, LIME, PINK, CYAN = "\x1b[35m", "\x1b[32m", "\x1b[31m", "\x1b[36m"
+        MUTED, TEXT, WARN = "\x1b[90m", "\x1b[39m", "\x1b[43m\x1b[30m"
+        return
+    p = palette(bg, fg)
+    VIOLET, LIME, PINK, CYAN = sgr(p["violet"]), sgr(p["lime"]), sgr(p["pink"]), sgr(p["cyan"])
+    MUTED, TEXT = sgr(p["muted"]), sgr(p["text"])
+    WARN = sgr(p["warn"], 48) + sgr(p["on_warn"])
+
+
+set_palette()
+
+
+def split_colors(b):
+    """Take the terminal's colour reports out of a read. Returns the rest and
+    what was reported, as {"bg": (r, g, b), "fg": (r, g, b)}."""
+    found = {}
+    for m in COLOR_REPORT.finditer(b):
+        found["fg" if m.group(1) == b"0" else "bg"] = tuple(
+            int(h, 16) * 255 // (16 ** len(h) - 1) for h in m.groups()[1:])
+    return COLOR_REPORT.sub(b"", b), found
 
 NAMES = {0x00: "NUL", 0x07: "BEL", 0x08: "BS", 0x09: "TAB", 0x0D: "CR", 0x1B: "ESC", 0x7F: "DEL"}
 HIDING = ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp", "Mn", "Me")
@@ -114,6 +205,18 @@ def paint(row, soft_before, soft_after):
         else:
             s += st + g + RESET
     return s
+
+
+def joined(parts, style, width):
+    """Parts as one logical line, with a dot between them -> painted rows. The
+    dots are the card's own, so they aren't highlighted as odd text."""
+    cs = []
+    for part in parts:
+        if cs:
+            cs += [(" ", style, 1), ("·", style, 1), (" ", style, 1)]
+        cs += cells(part, style)[0]
+    rows = wrap(cs, width) if cs else []
+    return [paint(r, i > 0, i < len(rows) - 1) for i, r in enumerate(rows)]
 
 
 def block(pieces, width):
@@ -216,10 +319,9 @@ class Card:
         if not self.focused:
             rows.append(WARN + " ⚠ This window doesn't have your keyboard. Click it, then answer. "
                         + RESET)
-        where = " · ".join(x for x in (str(self.d.get("session", "")),
-                                       str(self.d.get("pane", "")),
-                                       tilde(str(self.d.get("cwd", "")))) if x)
-        rows += block([(where, MUTED)] if where else [], W)[0]
+        where = [x for x in (str(self.d.get("session", "")), str(self.d.get("pane", "")),
+                             tilde(str(self.d.get("cwd", "")))) if x]
+        rows += joined(where, MUTED, W)
         why = str(tool_input(self.d).get("description", "") or "")
         if why:   # Claude's own words, so labelled, and kept short
             r = block([("Claude says: " + why, MUTED + ITALIC)], W)[0]
@@ -288,6 +390,16 @@ def strip(s):
     return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", s)
 
 
+def show_palette(args):
+    """Each colour for a background, with its contrast: against the page, or
+    for on_warn against the warning block."""
+    bg = triple(args[0])
+    p = palette(bg, triple(args[1]) if len(args) > 1 else None)
+    for name in sorted(p):
+        against = p["warn"] if name == "on_warn" else bg
+        print("%s %02X%02X%02X %.2f" % ((name,) + p[name] + (contrast(p[name], against),)))
+
+
 def render_preview(args):
     path = args[0]
     cols = int(args[1]) if len(args) > 1 and args[1].isdigit() else 72
@@ -313,6 +425,9 @@ def split_focus(b):
 def main():
     if sys.argv[1:2] == ["--render"]:
         render_preview(sys.argv[2:])
+        return
+    if sys.argv[1:2] == ["--palette"]:
+        show_palette(sys.argv[2:])
         return
     inp, fifo = sys.argv[1], sys.argv[2]
     with open(inp) as f:
@@ -354,7 +469,21 @@ def main():
         out.flush()
 
     tty.setraw(fd)
+
+    # Ask the terminal for its background and text colours, and wait a moment
+    # for both. Anything else that arrives now was typed for something else.
+    seen = {}
+    out.write("\x1b]11;?\x1b\\\x1b]10;?\x1b\\")
+    out.flush()
+    asked, early = time.monotonic(), b""
+    while len(seen) < 2 and time.monotonic() - asked < QUERY_S:
+        if select.select([fd], [], [], 0.02)[0]:
+            early, found = split_colors(early + os.read(fd, 256))
+            seen.update(found)
+    set_palette(seen.get("bg"), seen.get("fg"))
+
     out.write("\x1b[?1049h\x1b[?25l\x1b[?1004h")
+    held, held_since = b"", 0.0   # the start of a colour report that a read cut off
     t_arm = time.monotonic() + ARM_S
     last_size = os.get_terminal_size(fd)
     draw()
@@ -369,11 +498,28 @@ def main():
             if not card.armed and time.monotonic() >= t_arm:
                 card.armed = True
                 draw()
+            if held and time.monotonic() - held_since > HOLD_S:
+                held = b""                 # the rest never came: drop it, it was never keys
             if not ready:
                 continue
-            b, focus = split_focus(os.read(fd, 64))
+            b, focus = split_focus(held + os.read(fd, 64))
             if focus is not None and focus != card.focused:
                 card.focused = focus
+                draw()
+            # A colour report that comes late is never keys, and neither is a
+            # piece of one: its letters include d and g. A piece waits here
+            # for the rest.
+            b, found = split_colors(b)
+            cut = COLOR_REPORT_START.search(b)
+            if cut and len(b) - cut.start() <= 64:
+                if not held:
+                    held_since = time.monotonic()
+                held, b = b[cut.start():], b[:cut.start()]
+            else:
+                held = b""
+            if found:
+                seen.update(found)
+                set_palette(seen.get("bg"), seen.get("fg"))
                 draw()
             if not b:
                 continue

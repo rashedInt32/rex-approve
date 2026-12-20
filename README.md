@@ -188,6 +188,11 @@ The check can't tell that I've left the Mac. If Claude's pane is on screen
 with Rex in front and I walk away, the phone gets no palette. Set
 `REX_APPROVE_ACTIVE=1` to get one every time.
 
+The review card takes its colours from the pane. It asks the terminal for its
+background and text colours, then shades each of its own until it reads at
+4.5:1 or better, so it works in light themes and dark ones. A terminal that
+doesn't answer gets the theme's own named colours.
+
 The review card is Mac only. A review picked on the phone opens on the Mac.
 
 One Claude palette shows at a time. Others wait their turn.
