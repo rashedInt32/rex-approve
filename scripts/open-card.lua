@@ -1,14 +1,16 @@
 -- open-card.lua: open the review card where I am, for a review row picked with
 -- the mouse or Enter.
 --
---   rex do open-card.lua --args '{"card": C, "input": I, "fifo": F, "session": S}' --all --for 5s
+--   rex do open-card.lua --args '{"card": C, "input": I, "fifo": F, "session": S}' --session S --for 5s
+--   rex do open-card.lua --args '{"card": C, "input": I, "fifo": F}' --all --for 5s
 --
 -- That pick ran outside the app, so nothing here knows which session I'm
 -- looking at. Two ways to find me, and it prints {"session_id", "block_id",
 -- "via"} for the one it used:
 --
 --   direct  The hook read S, the session the Mac app shows, from the app's
---           preferences. The card opens there as a float of its own, already
+--           preferences, and runs this against S: a script can only open a
+--           float in its own session. The card opens there as a float, already
 --           drawn. A float made through the API doesn't get the keyboard by
 --           itself (Rex for Mac 1.0.1). So this hands the float to the app,
 --           and once the app has taken it, tells the app to select the

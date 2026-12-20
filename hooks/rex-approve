@@ -305,14 +305,20 @@ await_card() {
 # the card in the session the Mac app shows, when that can be read. Otherwise
 # it asks the app for a float where I am, and starts the card in its shell.
 review_card() {
+  local shown scope block
   # Let the palette finish closing first: as it closes, the app gives the
   # keyboard back to the pane I was in, and a float opened before that loses it.
   sleep "$PALETTE_CLOSE_S"
+  shown=$(shown_session "$(rex_in_front)")
   jq -cn --arg card "$root/lib/card.py" --arg input "$tmp/input.json" --arg fifo "$tmp/answer" \
-    --arg session "$(shown_session "$(rex_in_front)")" \
+    --arg session "$shown" \
     '{card: $card, input: $input, fifo: $fifo}
      + (if $session != "" then {session: $session} else {} end)' > "$tmp/open.json"
-  block=$("$REX" do "$root/scripts/open-card.lua" --args "@$tmp/open.json" --all --for 5s \
+  # The script can only open a float in the session it runs against, so it
+  # runs against the one the app shows. Not knowing that, it listens to every
+  # session for the app's own floating pane.
+  if [ -n "$shown" ]; then scope="--session=$shown"; else scope=--all; fi
+  block=$("$REX" do "$root/scripts/open-card.lua" --args "@$tmp/open.json" "$scope" --for 5s \
             2>/dev/null 9>&- | grep '^{' | tail -1 | jq -r '.block_id // empty' 2>/dev/null)
   [ -n "$block" ] && await_card "$block"
 }

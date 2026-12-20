@@ -916,6 +916,9 @@ leftovers() { # <n>: processes still naming call n's temp folder
   run_hook "$(push)"
   [ "$(decision)" = allow ]
   [ "$(jq -r '.session' "$FAKE_DIR/open_args.json")" = session:0b0b ]
+  # The script runs against that session: it can't open a float in another.
+  grep 'open-card.lua' "$FAKE_DIR/calls" | grep -q -- '--session=session:0b0b'
+  ! grep 'open-card.lua' "$FAKE_DIR/calls" | grep -q -- '--all'
 }
 
 @test "card: with Rex behind another app, the card still opens in the session the app shows" {
@@ -935,6 +938,8 @@ leftovers() { # <n>: processes still naming call n's temp folder
   run_hook "$(push)"
   [ "$(decision)" = allow ]
   [ "$(jq -r 'has("session")' "$FAKE_DIR/open_args.json")" = false ]
+  grep 'open-card.lua' "$FAKE_DIR/calls" | grep -q -- '--all'
+  ! grep 'open-card.lua' "$FAKE_DIR/calls" | grep -q -- '--session'
 }
 
 @test "card: a preference that isn't a session ID is never passed on" {

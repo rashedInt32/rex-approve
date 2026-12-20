@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.9 (2026-12-20)
+
+Enter on a review row opens the card with no shell first when Claude's pane
+is in another session, which is the usual case. 0.1.8 only managed it when
+the pane was in the session on screen. A Rex script can open a float only in
+the session it runs against, so the hook now runs the script against the
+session the Mac app shows. Before, the open was refused and the card fell
+back to the shell.
+
 ## 0.1.8 (2026-12-20)
 
 A review row picked with Enter or the mouse no longer shows a shell first.
