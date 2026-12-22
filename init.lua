@@ -20,6 +20,9 @@
 -- or, for ⌃ instead of ⌘:
 --   require("extensions.rex-approve").setup({ modifier = "ctrl" })
 
+-- The name this file was required by, such as "extensions.rex-approve".
+local NAME = ...
+
 local M = {}
 
 -- This extension's folder, to find the review card's program. Rex names a
@@ -35,7 +38,8 @@ local function extension_dir()
 end
 
 local DIR = extension_dir()
-local CARD = DIR .. "/lib/card.py"
+local CARD = DIR .. "/lib/card.py"              -- the review card before Rex 1.1
+local CARD_FLAVOR = "rashedint32.rex-approve.card"   -- and since: a block, lib/card.lua
 local SPEC_VERSION = 1                          -- the hook's spec format (lib/spec.jq)
 local CARD_BOUNDS = { 0.14, 0.18, 0.72, 0.62 }  -- x, y, width, height, as parts of the tab
 -- With the hook's word, the card opens this much low, as a part of the tab's
@@ -86,6 +90,23 @@ local function offers(spec, choice)
   return choice ~= nil
 end
 
+-- Rex 1.1 and later run the review card as a block, lib/card.lua, in a process
+-- of its own. Older versions have no rex.plugin, and run lib/card.py.
+if rex.plugin then
+  rex.plugin{ name = "rex-approve", module = (type(NAME) == "string" and NAME or "extensions.rex-approve") .. ".lib.card" }
+end
+
+-- What to put in the float, best first. If Rex can't make the block, say
+-- because its plugin stopped, the Python card is next.
+local function card_blocks(card)
+  local python = rex.layout.block{
+    flavor  = "com.superlogical.terminal.shell",
+    options = { command = { "/usr/bin/env", "python3", "-I", CARD, card.input, card.fifo } },
+  }
+  if not rex.plugin then return { python } end
+  return { rex.layout.block{ flavor = CARD_FLAVOR, options = { input = card.input, fifo = card.fifo } }, python }
+end
+
 -- Open the review card as a float in the session I'm in. Only an action
 -- started by a key in the app knows that session, and a float it opens gets
 -- the keyboard. The card's program is fixed here; the hook only names the two
@@ -96,16 +117,18 @@ local function open_card(ctx, card)
   if not dir or card.fifo ~= dir .. "/answer" then return nil end
   -- The hook says whether to slide: not with animations off, or reduced motion.
   local low = card.slide == true
-  local layer = rex.session.new_layer{
-    session_id = ctx.session_id,
-    bounds     = low and { CARD_BOUNDS[1], CARD_BOUNDS[2] + RISE, CARD_BOUNDS[3], CARD_BOUNDS[4] }
-                 or CARD_BOUNDS,
-    focus      = true,
-    layout     = rex.layout.block{
-      flavor  = "com.superlogical.terminal.shell",
-      options = { command = { "/usr/bin/env", "python3", "-I", CARD, card.input, card.fifo } },
-    },
-  }
+  local layer
+  for _, block in ipairs(card_blocks(card)) do
+    local ok, made = pcall(rex.session.new_layer, {
+      session_id = ctx.session_id,
+      bounds     = low and { CARD_BOUNDS[1], CARD_BOUNDS[2] + RISE, CARD_BOUNDS[3], CARD_BOUNDS[4] }
+                   or CARD_BOUNDS,
+      focus      = true,
+      layout     = block,
+    })
+    layer = ok and type(made) == "table" and made or nil
+    if layer then break end
+  end
   local block_id = layer and layer.block_ids and layer.block_ids[1]
   if not block_id then return nil end
   -- A float that opened low: what the hook needs to slide it up.

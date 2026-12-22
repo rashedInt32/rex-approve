@@ -5,22 +5,21 @@
 --   rex do open-card.lua --args '{"card": C, "input": I, "fifo": F}' --all --for 5s
 --
 -- That pick ran outside the app, so nothing here knows which session I'm
--- looking at. Two ways to find me, and it prints {"session_id", "block_id",
--- "via"} for the one it used:
+-- looking at. It prints one line of JSON:
 --
---   direct  The hook read S, the session the Mac app shows, from the app's
---           preferences, and runs this against S: a script can only open a
---           float in its own session. The card opens there as a float, already
---           drawn. A float made through the API doesn't get the keyboard by
---           itself (Rex for Mac 1.0.1). So this hands the float to the app,
---           and once the app has taken it, tells the app to select the
---           session again. That makes the app give its focused pane, the
+--   {"session_id", "block_id"}   With S, the session the Mac app shows, which
+--           the hook read from the app's preferences: the card is open there.
+--           The hook runs this against S, since a script can only open a float
+--           in its own session. A float made through the API doesn't get the
+--           keyboard by itself (Rex for Mac 1.0.1). So this hands the float to
+--           the app, and once the app has taken it, tells the app to select
+--           the session again. That makes the app give its focused pane, the
 --           float, the keyboard. With "slide": true the float opens a little
 --           low and slides up into place.
---   shell   Without S, this asks the Mac app for a New Floating Pane: the app
---           opens it where I am, with the keyboard. Then it types the card's
---           command into that pane's shell. The cost: the shell and the typed
---           command show for a moment before the card draws.
+--   {"session_id", "found"}      Without S: it asks the Mac app for a New
+--           Floating Pane, which the app opens where I am. That names my
+--           session. found is that pane, for the hook to close before it runs
+--           this again with S. The cost: the pane's shell shows for a moment.
 --
 -- ⌘R needs none of this: it runs inside the app (init.lua, open_card).
 
@@ -41,14 +40,9 @@ for _, app in ipairs((rex.call("client.list", { kinds = { "app" } }) or {}).clie
 end
 if mac == nil then fail("no Rex app on a Mac") end
 
--- Single quotes for the shell. A quote inside a path is closed and escaped.
-local function quote(v)
-  return "'" .. (tostring(v):gsub("'", "'\\''")) .. "'"
-end
-
 -- Is this the floating pane the app just opened for me? Another pane can be
--- created anywhere at the same moment, and typing a command into it would be
--- wrong. Mine is a shell in a floating layer.
+-- created anywhere at the same moment, and closing that one would be wrong.
+-- Mine is a shell in a floating layer.
 local function is_my_float(session_id, block_id)
   local view = rex.call("session.view", { session_id = session_id })
   for _, window in ipairs(type(view) == "table" and view.windows or {}) do
@@ -73,18 +67,25 @@ end
 
 local done = false
 
--- direct: a float of the card's own, in the session the app shows.
+-- A float of the card's own, in the session the app shows.
 local function open_direct(session_id)
   local slides = args.slide == true   -- the hook's word: not with animations off
-  local ok, layer = pcall(rex.session.new_layer, {
-    session_id = session_id,
-    bounds     = bounds_at(slides and 1 or 0),
-    focus      = true,
-    layout     = rex.layout.block{
-      flavor  = "com.superlogical.terminal.shell",
-      options = { command = { "/usr/bin/env", "python3", "-I", args.card, args.input, args.fifo } },
-    },
-  })
+  -- The block, lib/card.lua, since Rex 1.1. Before that, or if Rex can't make
+  -- it, the Python card.
+  local ok, layer
+  for _, block in ipairs({
+    { flavor = "rashedint32.rex-approve.card", options = { input = args.input, fifo = args.fifo } },
+    { flavor = "com.superlogical.terminal.shell",
+      options = { command = { "/usr/bin/env", "python3", "-I", args.card, args.input, args.fifo } } },
+  }) do
+    ok, layer = pcall(rex.session.new_layer, {
+      session_id = session_id,
+      bounds     = bounds_at(slides and 1 or 0),
+      focus      = true,
+      layout     = rex.layout.block(block),
+    })
+    if ok and type(layer) == "table" then break end
+  end
   local block_id = ok and type(layer) == "table" and layer.block_ids and layer.block_ids[1]
   if not block_id then return false end
 
@@ -94,7 +95,7 @@ local function open_direct(session_id)
   pcall(rex.call, "session.disown_block", { session_id = session_id, block_ids = { block_id } })
 
   local function finish()
-    print(rex.json.encode({ session_id = session_id, block_id = block_id, via = "direct" }))
+    print(rex.json.encode({ session_id = session_id, block_id = block_id }))
     rex.stop(0)
   end
 
@@ -130,20 +131,11 @@ if type(args.session) == "string" and args.session:match("^session:[%x%-]+$")
   return
 end
 
--- shell: the app's own floating pane, with the card typed into its shell.
+-- No session to open it in, or it wouldn't open there: ask the app where I am.
 rex.on("block_created", function(ctx, ev)
   if done or not is_my_float(ctx.session_id, ev.block_id) then return end
   done = true
-  -- The leading space keeps it out of my shell history.
-  local line = " exec /usr/bin/env python3 -I " .. quote(args.card) .. " " .. quote(args.input)
-    .. " " .. quote(args.fifo) .. "\r"
-  rex.call("block.method", { session_id = ctx.session_id, block_id = ev.block_id,
-    method = "write", args = { data = line } })
-  -- Selecting the session again makes the app give its focused pane, the
-  -- float, the keyboard. ⌘R does the same from inside the app.
-  rex.call("client.perform", { client_id = mac, action = "session.select",
-    args = { session_id = ctx.session_id } })
-  print(rex.json.encode({ session_id = ctx.session_id, block_id = ev.block_id, via = "shell" }))
+  print(rex.json.encode({ session_id = ctx.session_id, found = ev.block_id }))
   rex.stop(0)
 end)
 

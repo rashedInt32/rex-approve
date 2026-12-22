@@ -28,6 +28,7 @@ setup() {
   #   results/delays one palette answer per line, and how long it takes
   #   card_answer    what the review card answers, written to the hook's FIFO
   #   card_fails     the float can't open
+  #   finds          without a session, the app's own float says which: its reply
   #   pane_answers   the watcher sees the ask end in the pane, and kills its pid
   #   pane_answers_card   the same, only for the watcher beside a card
   #   view.json      the session that holds Claude's pane (see looking)
@@ -55,6 +56,7 @@ case "$1 $2" in
         fi ;;
       *title*) cat "$d/title" 2>/dev/null || echo '{"title":"API REFACTOR"}' ;;
     esac ;;
+  "block types") cat "$d/block_types" 2>/dev/null ;;
   "do rex_approve")
     n=$(( $(cat "$d/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$d/n"
     cp "$(argsfile "$@")" "$d/args-$n.json"
@@ -71,6 +73,9 @@ case "$1 $2" in
     cp "$(argsfile "$@")" "$d/open_args.json"
     card_answers "$(jq -r '.fifo' "$(argsfile "$@")")"
     echo 'listening: 1 handler, every session; Ctrl-C to stop'
+    if [ -f "$d/finds" ] && [ "$(jq 'has("session")' "$d/open_args.json")" = false ]; then
+      cat "$d/finds"; exit 0
+    fi
     echo '{"block_id":"block:card","session_id":"session:s"}'
     ;;
   "do "*show-pane.lua) exit 0 ;;
@@ -625,6 +630,27 @@ subagent_push() { push | jq -c '. + {agent_id: "a1", agent_type: "general-purpos
   grep -q 'show-pane.lua' "$FAKE_DIR/calls"
 }
 
+@test "review: with no session known, the app's float says which, and the card replaces it" {
+  answer 0.05 '{"choice":"review"}'
+  echo '{"session_id":"session:0c0c","found":"block:shell"}' > "$FAKE_DIR/finds"
+  card '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(decision)" = allow ]
+  grep -q 'block close block:shell' "$FAKE_DIR/calls"
+  [ "$(jq -r '.session' "$FAKE_DIR/open_args.json")" = session:0c0c ]
+  [ "$(grep -c 'open-card.lua' "$FAKE_DIR/calls")" = 2 ]
+}
+
+@test "review: a found session that isn't a session ID opens nothing" {
+  answer 0.05 '{"choice":"review"}'
+  echo '{"session_id":"--all","found":"block:shell"}' > "$FAKE_DIR/finds"
+  card '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(decision)" = silent ]
+  grep -q 'block close block:shell' "$FAKE_DIR/calls"
+  [ "$(grep -c 'open-card.lua' "$FAKE_DIR/calls")" = 1 ]
+}
+
 @test "review: the float can't open, so silent" {
   answer 0.05 '{"choice":"review"}'
   touch "$FAKE_DIR/card_fails"
@@ -656,6 +682,26 @@ only_tools() {
   [ "$(spec 1 | jq -r '[.items[].id] | index("review")')" = null ]
   [ "$(spec 1 | jq -r '.card')" = null ]
   [ "$(spec 1 | jq -r '.items[0].detail // "none"')" = none ]
+}
+
+@test "review: offered without python3 when Rex draws the card" {
+  only_tools jq cat mktemp sleep grep tail rm mkfifo dirname env bash cp sed head ps tr perl
+  echo 'rashedint32.rex-approve.card            Claude asks    available  Claude asks' > "$FAKE_DIR/block_types"
+  answer 0.05 '{"why":"cancelled"}'
+  run env PATH="$FAKE_DIR/bin:$FAKE_DIR/sbin" REX_BLOCK=block:test \
+    "$(command -v bash)" "$HOOK" <<< "$(push)"
+  [ "$(spec 1 | jq -r '[.items[].id] | index("review") != null')" = true ]
+}
+
+@test "review: the card gets the request as text, digits and order kept" {
+  answer 0.9 '{"choice":"review"}'
+  card '{"choice":"later"}'
+  run_hook '{"tool_name":"Bash","tool_input":{"command":"git push origin main","z":12345678901234567890,"a":null}}'
+  [ "$(jq -r '.pretty' "$FAKE_DIR/card_input.json")" = '{
+  "command": "git push origin main",
+  "z": 12345678901234567890,
+  "a": null
+}' ]
 }
 
 @test "needs: no perl" {

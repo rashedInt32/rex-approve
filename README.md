@@ -57,7 +57,8 @@ It needs:
 - Claude Code 2.1.322 or later, which reports its status to Rex (OSC 7501) and
   has PermissionRequest hooks
 - `jq`
-- `python3`, for the review card only. Without it the palette still works.
+- `python3`, only before Rex 1.1, for the review card. Without it the palette
+  still works. Since 1.1, Rex draws the card itself.
 
 1. Put the extension where Rex looks for extensions:
 
@@ -176,8 +177,8 @@ card finds me differently:
 - **A review row picked with Enter or the mouse runs outside the app.** The
   hook reads the session the Mac app shows from the app's preferences, opens
   the card there, and has the app give it the keyboard. If that can't be
-  read, it asks the app for a New Floating Pane and starts the card in its
-  shell, and the shell shows for a moment first.
+  read, it asks the app for a New Floating Pane to learn where I am, then
+  puts the card in its place. That pane's shell shows for a moment first.
 - **"Open in the pane" picked with Enter or the mouse** may not switch
   sessions in Rex for Mac 1.0.1. ⌘G always does.
 
@@ -196,10 +197,10 @@ eighth of a second. Rex can't animate a float for an extension, so the slide
 is eight small moves that ease out. It is off when Rex's Animation Style is
 off, when macOS is set to reduce motion, or with `REX_APPROVE_SLIDE=0`.
 
-The review card takes its colours from the pane. It asks the terminal for its
-background and text colours, then shades each of its own until it reads at
-4.5:1 or better, so it works in light themes and dark ones. A terminal that
-doesn't answer gets the theme's own named colours.
+The review card uses the theme's own named colours. A Rex block can't ask what
+the background is, so it can't check their contrast. Before Rex 1.1, the Python
+card asks the terminal for its background and text colours, and shades each of
+its own until it reads at 4.5:1 or better.
 
 The review card is Mac only. A review picked on the phone opens on the Mac.
 
@@ -216,9 +217,11 @@ One Claude palette shows at a time. Others wait their turn.
 | `scripts/open-card.lua` | Opens the review card for a row picked outside the app: in the session the app shows, or else through the app's own floating pane. |
 | `scripts/slide-card.lua` | Slides a card that ⌘R opened up into place. |
 | `scripts/show-pane.lua` | Shows Claude's pane, for a row picked outside the app. |
-| `lib/card.py` | The review card. |
+| `lib/card.lua` | The review card, as a Rex block. For Rex 1.1 and later. |
+| `lib/card.py` | The same card for older versions of Rex, or if the block can't open. |
 
-It costs nothing between asks: no daemon, no polling. During an ask, the palette
+It does nothing between asks: no polling. On Rex 1.1 and later, Rex keeps the
+card's plugin process running, at about 30 MB and no CPU. During an ask, the palette
 opens about 150 ms after Claude asks.
 
 ## Tests
@@ -231,7 +234,8 @@ That needs `bats`, `jq`, `lua`, `perl` and `python3`. The suites cover:
 
 - the hook's decisions, against a fake `rex`
 - the Lua actions, against a fake Rex
-- the review card's rendering and keys, in a real pseudo-terminal
+- the review card against a fake Rex, and the Python card in a real
+  pseudo-terminal
 
 ## License
 

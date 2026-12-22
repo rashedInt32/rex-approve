@@ -27,7 +27,8 @@ local function hook_lives(yes)
   if yes then io.open(ALIVE, "w"):close() else os.remove(ALIVE) end
 end
 
-local function world()
+-- opts.blocks: a Rex with block plugins, 1.1 and later.
+local function world(opts)
   local w = { actions = {}, binds = {}, unbinds = {}, queued = {}, focused = {},
               layers = {}, performed = {}, specs = {}, timers = {}, moves = {} }
   hook_lives(true)
@@ -57,7 +58,10 @@ local function world()
       end
     end,
   }
-  w.module = dofile(MODULE)
+  if opts and opts.blocks then
+    rex.plugin = function(p) w.plugin = p end   -- luacheck: ignore
+  end
+  w.module = assert(loadfile(MODULE))(opts and opts.name)
   return w
 end
 
@@ -177,6 +181,34 @@ CASES.cmd_r_opens_the_card_where_i_am = function()
   local r = close(co, nil, "cancelled")
   eq(r.choice, "review_open", "choice")
   eq(r.card_block, "block:card", "card block")
+end
+
+CASES.on_rex_1_1_the_card_is_a_block = function()
+  local w = world({ blocks = true, name = "extensions.rex-approve" })
+  eq(w.plugin.module, "extensions.rex-approve.lib.card", "plugin module")
+  local co = open(w, spec(w))
+  press(w, "r")
+  eq(#w.layers, 1, "floats opened")
+  eq(w.layers[1].layout.flavor, "rashedint32.rex-approve.card", "flavor")
+  eq(w.layers[1].layout.options.input, CARD_FILES.input, "card input")
+  eq(w.layers[1].layout.options.fifo, CARD_FILES.fifo, "card answer")
+  eq(close(co, nil, "cancelled").choice, "review_open", "choice")
+end
+
+CASES.if_the_block_cannot_open_the_python_card_does = function()
+  for _, broken in ipairs({ function() return nil end, function() error("plugin stopped") end }) do
+    local w = world({ blocks = true })
+    local real = rex.session.new_layer
+    rex.session.new_layer = function(t)   -- luacheck: ignore
+      if t.layout.flavor:find("rex-approve", 1, true) then return broken() end
+      return real(t)
+    end
+    local co = open(w, spec(w))
+    press(w, "r")
+    eq(#w.layers, 1, "floats opened")
+    eq(w.layers[1].layout.options.command[2], "python3", "card program")
+    eq(close(co, nil, "cancelled").choice, "review_open", "choice")
+  end
 end
 
 CASES.cmd_r_refuses_files_that_are_not_the_hooks = function()

@@ -38,3 +38,5 @@ case_() { run lua tests/actions_test.lua "$1"; [ "$status" -eq 0 ] || { echo "$o
 @test "with the hook's word the card opens low, to slide"  { case_ with_the_hooks_word_the_card_opens_low_to_slide; }
 @test "without the hook's word the card opens in place"   { case_ without_the_hooks_word_the_card_opens_in_place; }
 @test "a card that did not open has nothing to slide"     { case_ a_card_that_did_not_open_has_nothing_to_slide; }
+@test "on Rex 1.1 the card is a block"                    { case_ on_rex_1_1_the_card_is_a_block; }
+@test "if the block can't open, the Python card does"     { case_ if_the_block_cannot_open_the_python_card_does; }

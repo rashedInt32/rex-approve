@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """card.py: rex-approve's review card, a float that shows one permission ask
-in full.
+in full. For Rex before 1.1. Later versions draw lib/card.lua instead.
 
 The rex-approve palette has one line per row. This card shows the whole
 request in monospace: the full command, or the diff of an edit. Anything that

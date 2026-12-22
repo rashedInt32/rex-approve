@@ -44,7 +44,7 @@
 # Claude that can run code could rewrite these files, or run
 # `rex do rex_approve_key key=y --origin key` itself.
 #
-# Needs bash 3.2+, jq and Rex's CLI. The review card also needs python3 and
+# Needs bash 3.2+, jq and Rex's CLI. The review card also needs
 # Rex for Mac.
 
 set -u
@@ -249,10 +249,19 @@ agent_type=$(printf '%s' "$input" | jq -r 'if .agent_id then .agent_type // "sub
 slide=false
 card_slides && slide=true
 
+# Rex 1.1 draws the card itself (lib/card.lua). Before that it needs python3.
+# pretty is the request as text, for a tool the card has no layout for.
+has_card() {
+  command -v python3 >/dev/null 2>&1 ||
+    "$REX" block types 2>/dev/null | grep -q '^rashedint32\.rex-approve\.card '
+}
 review=false
-if command -v python3 >/dev/null 2>&1 && mkfifo "$tmp/answer" && exec 9<>"$tmp/answer" &&
+if has_card && mkfifo "$tmp/answer" && exec 9<>"$tmp/answer" &&
+   printf '%s' "$input" | jq --indent 2 '.tool_input' > "$tmp/pretty" &&
    printf '%s' "$input" | jq -c --arg pane "$pane" --arg label "$label" --arg session "$session" \
-     '. + {pane: $pane, label: $label, session: $session}' > "$tmp/input.json"; then
+     --rawfile pretty "$tmp/pretty" \
+     '. + {pane: $pane, label: $label, session: $session, pretty: ($pretty | rtrimstr("\n"))}' \
+     > "$tmp/input.json"; then
   review=true
 fi
 
@@ -329,26 +338,43 @@ slide_card() {
     >/dev/null 2>&1 9>&- &
 }
 
+# Run scripts/open-card.lua, for the session <1> or, without one, to find mine.
+# Prints its line of JSON.
+open_card() { # [session]
+  local scope=--all   # to find me, it listens to every session
+  # The script can only open a float in the session it runs against.
+  [ -n "$1" ] && scope="--session=$1"
+  jq -cn --arg card "$root/lib/card.py" --arg input "$tmp/input.json" --arg fifo "$tmp/answer" \
+    --arg session "$1" --argjson slide "$slide" \
+    '{card: $card, input: $input, fifo: $fifo, slide: $slide}
+     + (if $session != "" then {session: $session} else {} end)' > "$tmp/open.json"
+  "$REX" do "$root/scripts/open-card.lua" --args "@$tmp/open.json" "$scope" --for 5s \
+    2>/dev/null 9>&- | grep '^{' | tail -1
+}
+
 # The review card for a row picked with the mouse or Enter. That pick ran
-# outside the app, so it doesn't know my session. scripts/open-card.lua opens
-# the card in the session the Mac app shows, when that can be read. Otherwise
-# it asks the app for a float where I am, and starts the card in its shell.
+# outside the app, so it doesn't know my session. The card opens in the
+# session the Mac app shows, when that can be read. Otherwise the app opens a
+# floating pane where I am, which tells me the session, and the card replaces
+# it.
 review_card() {
-  local shown scope block
+  local opened found session block
   # Let the palette finish closing first: as it closes, the app gives the
   # keyboard back to the pane I was in, and a float opened before that loses it.
   sleep "$PALETTE_CLOSE_S"
-  shown=$(shown_session "$(rex_in_front)")
-  jq -cn --arg card "$root/lib/card.py" --arg input "$tmp/input.json" --arg fifo "$tmp/answer" \
-    --arg session "$shown" --argjson slide "$slide" \
-    '{card: $card, input: $input, fifo: $fifo, slide: $slide}
-     + (if $session != "" then {session: $session} else {} end)' > "$tmp/open.json"
-  # The script can only open a float in the session it runs against, so it
-  # runs against the one the app shows. Not knowing that, it listens to every
-  # session for the app's own floating pane.
-  if [ -n "$shown" ]; then scope="--session=$shown"; else scope=--all; fi
-  block=$("$REX" do "$root/scripts/open-card.lua" --args "@$tmp/open.json" "$scope" --for 5s \
-            2>/dev/null 9>&- | grep '^{' | tail -1 | jq -r '.block_id // empty' 2>/dev/null)
+  opened=$(open_card "$(shown_session "$(rex_in_front)")")
+  found=$(printf '%s' "$opened" | jq -r '.found // empty' 2>/dev/null)
+  if [ -n "$found" ]; then
+    session=$(printf '%s' "$opened" | jq -r '.session_id // empty | strings
+      | select(test("\\Asession:[0-9a-f-]+\\z"))' 2>/dev/null)
+    "$REX" block close "$found" >/dev/null 2>&1
+    [ -n "$session" ] || return 0
+    opened=$(open_card "$session")
+    # Still no card: close the pane it asked for again, and leave it to Claude's dialog.
+    found=$(printf '%s' "$opened" | jq -r '.found // empty' 2>/dev/null)
+    [ -n "$found" ] && "$REX" block close "$found" >/dev/null 2>&1
+  fi
+  block=$(printf '%s' "$opened" | jq -r '.block_id // empty' 2>/dev/null)
   [ -n "$block" ] && await_card "$block"
 }
 

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.0 (2026-12-22)
+
+On Rex 1.1 and later, the review card is a Rex block written in Lua
+(`lib/card.lua`), so it no longer needs Python. Same layout, same keys, same
+rules about what counts as an answer. Rex 1.1 is a preview for now, and its
+block API isn't documented yet.
+
+- Older versions of Rex still get the Python card. So does a card whose block
+  can't open.
+- The block uses the theme's own named colours. It can't ask what the
+  background is, so it can't check their contrast as the Python card does.
+- A deny note is typed in Rex's own prompt, at the bottom of the card.
+- A paste never answers.
+- When the hook can't tell which session I'm in, it still asks the app for a
+  floating pane, but now only to learn the session. The card then opens in its
+  place, and no command is typed into a shell.
+
+Update the Claude plugin and the Rex extension together.
+
 ## 0.1.10 (2026-12-20)
 
 The review card slides up into place. It opens about 16 px low and moves up
