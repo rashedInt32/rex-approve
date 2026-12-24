@@ -196,7 +196,8 @@ own_pane "$now" || exit 0
 
 # The Rex session that holds Claude's pane: its tabs and focus, for
 # pane_active, and its name, for the palette's title.
-view=$("$REX" session inspect --json 2>/dev/null)
+inspect() { "$REX" session inspect --json 2>/dev/null; }
+view=$(inspect)
 if [ "$SHOW_ACTIVE" = 0 ] && pane_active; then exit 0; fi
 session=$(printf '%s' "$view" | jq -r '.label // empty' 2>/dev/null)
 
@@ -384,6 +385,8 @@ while still_asking; do
   [ -s "$tmp/spec.json" ] || exit 0
   jq -c '{spec: tojson}' "$tmp/spec.json" > "$tmp/args.json" || exit 0
 
+  behind=true
+  [ -n "$(rex_in_front)" ] && behind=false
   t0=$(now_ms)
   "$REX" do rex_approve --args "@$tmp/args.json" --json > "$tmp/out.json" 2>/dev/null 9>&- &
   palette_pid=$!
@@ -398,6 +401,17 @@ while still_asking; do
 
   # Another palette is open, maybe another Claude's. Wait for my turn.
   if [ "$why" = busy ]; then sleep "$BUSY_S"; continue; fi
+
+  # The palette opened with Rex behind another app, and closed as Rex came to
+  # the front. The click that brings Rex forward also lands outside the
+  # palette and closes it, and Rex reports that just like Esc. Ask again, now
+  # that I'm here. Rex is in front this time, so the next Esc is final.
+  if [ "$why" = cancelled ] && [ "$behind" = true ] && [ -n "$(rex_in_front)" ]; then
+    view=$(inspect)
+    if [ "$SHOW_ACTIVE" = 0 ] && pane_active; then exit 0; fi
+    sleep "$PALETTE_CLOSE_S"
+    continue
+  fi
   [ -n "$choice" ] || exit 0
 
   # An answer needs a real look. Opening a window doesn't. Written to fail

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 (2026-12-24)
+
+- An ask that came while Rex was behind another app could vanish. The click
+  that brought Rex forward also closed the palette, and the hook read that as
+  Esc. Now the palette opens once more. After that, Esc is final.
+
 ## 0.2.0 (2026-12-22)
 
 On Rex 1.1 and later, the review card is a Rex block written in Lua

@@ -32,6 +32,7 @@ setup() {
   #   pane_answers   the watcher sees the ask end in the pane, and kills its pid
   #   pane_answers_card   the same, only for the watcher beside a card
   #   view.json      the session that holds Claude's pane (see looking)
+  #   comes_back     Rex comes to the front while palette 1 is up
   cat > "$FAKE_DIR/bin/rex" <<'FAKE'
 #!/usr/bin/env bash
 d="$FAKE_DIR"
@@ -65,6 +66,7 @@ case "$1 $2" in
       *review_open*) card_answers "$(jq -r '.spec | fromjson | .card.fifo' "$d/args-$n.json")" ;;
     esac
     sleep "$(sed -n "${n}p" "$d/delays" 2>/dev/null)"
+    [ "$n" = 1 ] && [ -f "$d/comes_back" ] && echo com.superlogical.rex > "$d/front"
     printf '%s\n' "$res"
     ;;
   "do "*open-card.lua)
@@ -500,6 +502,64 @@ subagent_push() { push | jq -c '. + {agent_id: "a1", agent_type: "general-purpos
   answer 0.05 '{"why":"cancelled"}'
   run_hook "$(push)"
   [ "$(decision)" = silent ]
+}
+
+# A click that brings Rex back to the front also closes the palette waiting
+# there, and Rex reports it just like Esc.
+@test "back: the click that brings Rex forward doesn't lose the ask" {
+  touch "$FAKE_DIR/comes_back"
+  answer 0.05 '{"why":"cancelled"}'
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(decision)" = allow ]
+  [ "$(palettes)" = 2 ]
+}
+
+@test "back: Esc in the second palette is final" {
+  touch "$FAKE_DIR/comes_back"
+  answer 0.05 '{"why":"cancelled"}'
+  answer 0.05 '{"why":"cancelled"}'
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(decision)" = silent ]
+  [ "$(palettes)" = 2 ]
+}
+
+@test "back: Esc with Rex in front all along is final" {
+  echo com.superlogical.rex > "$FAKE_DIR/front"
+  answer 0.05 '{"why":"cancelled"}'
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(decision)" = silent ]
+  [ "$(palettes)" = 1 ]
+}
+
+@test "back: Esc on the phone, with Rex still behind, is final" {
+  answer 0.05 '{"why":"cancelled"}'
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(decision)" = silent ]
+  [ "$(palettes)" = 1 ]
+}
+
+@test "back: a timeout is not a click" {
+  touch "$FAKE_DIR/comes_back"
+  answer 0.05 '{"why":"timeout"}'
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(decision)" = silent ]
+  [ "$(palettes)" = 1 ]
+}
+
+@test "back: coming back to Claude's own pane needs no second palette" {
+  looking
+  rm "$FAKE_DIR/front"
+  touch "$FAKE_DIR/comes_back"
+  answer 0.05 '{"why":"cancelled"}'
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(decision)" = silent ]
+  [ "$(palettes)" = 1 ]
 }
 
 @test "silent: no answer before the timeout" {
