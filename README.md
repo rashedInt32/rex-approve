@@ -60,20 +60,32 @@ It needs:
 - `python3`, only before Rex 1.1, for the review card. Without it the palette
   still works. Since 1.1, Rex draws the card itself.
 
-1. Put the extension where Rex looks for extensions:
+It has two halves, and it does nothing until both are in.
+
+1. Give Rex the extension. With [rexpkg](https://github.com/bedirhangull/rexpkg),
+   once rex-approve is listed in the
+   [plugin registry](https://github.com/bedirhangull/rex-plugin-registry):
 
    ```sh
-   git clone https://github.com/rashedInt32/rex-approve ~/.config/rex/extensions/rex-approve
+   rexpkg install rex-approve
+   ```
+
+   Or by hand:
+
+   ```sh
+   git clone https://github.com/rashedInt32/rex-approve ~/.config/rex/plugins/rex-approve
    ```
 
    Add one line to `~/.config/rex/init.lua`, then run `rex config reload`:
 
    ```lua
-   require("extensions.rex-approve")
+   require("plugins.rex-approve").setup()
    ```
 
    `rex do rex_approve_check` says where it was loaded from, and whether it
    found the review card.
+
+   An older install in `~/.config/rex/extensions/rex-approve` keeps working.
 
 2. Give Claude Code the hook. Either install the plugin:
 
@@ -90,7 +102,7 @@ It needs:
        "matcher": "*",
        "hooks": [{
          "type": "command",
-         "command": "\"$HOME/.config/rex/extensions/rex-approve/hooks/rex-approve\"",
+         "command": "\"$HOME/.config/rex/plugins/rex-approve/hooks/rex-approve\"",
          "timeout": 1900
        }]
      }]
@@ -100,9 +112,15 @@ It needs:
 Claude Code reads hooks when a session starts, so restart open sessions.
 
 The plugin and the Rex extension are two copies of the same code: the plugin
-runs the hook, and Rex runs the extension. Update both together. If they ever
-disagree on the palette format, the palette refuses the request and Claude
-asks in its pane as usual.
+runs the hook, and Rex runs the extension. Update both together:
+
+- **Rex:** `rexpkg update rex-approve`, or `git pull` in its folder and then
+  `rex config reload`.
+- **Claude Code:** `claude plugin marketplace update rex-approve`, then
+  `claude plugin update rex-approve@rex-approve`.
+
+If they ever disagree on the palette format, the palette refuses the request
+and Claude asks in its pane as usual.
 
 ## What it will and won't do
 
@@ -147,11 +165,21 @@ could also rewrite these files.
 
 ## Settings
 
-Use ⌃ instead of ⌘ for the palette keys:
+`setup` takes one option, `modifier`, the key held in the palette. The default
+is `"cmd"`. For ⌃ instead of ⌘:
 
 ```lua
-require("extensions.rex-approve").setup({ modifier = "ctrl" })
+require("plugins.rex-approve").setup({ modifier = "ctrl" })
 ```
+
+With rexpkg, it goes in `~/.config/rex/rexpkg/options.lua`:
+
+```lua
+["rex-approve"] = { modifier = "ctrl" },
+```
+
+It binds Y, N, D, R and G with that modifier, only in Rex's palette. They do
+nothing unless a Claude ask is open.
 
 The hook reads these from its environment. Each must be a whole number, except
 `REX_APPROVE_BUSY_S`, and `REX_APPROVE_ACTIVE` and `REX_APPROVE_SLIDE` are 0 or 1. Any other value
@@ -219,6 +247,15 @@ One Claude palette shows at a time. Others wait their turn.
 | `scripts/show-pane.lua` | Shows Claude's pane, for a row picked outside the app. |
 | `lib/card.lua` | The review card, as a Rex block. For Rex 1.1 and later. |
 | `lib/card.py` | The same card for older versions of Rex, or if the block can't open. |
+
+On each ask, the hook runs on the Mac where Claude runs:
+
+- **It runs** `rex`, `jq`, `ps`, `lsappinfo`, `defaults` and `plutil`, and
+  `python3` for the Python card.
+- **It reads** the ask Claude Code hands it, the status of Claude's pane, which
+  app is in front, Rex's own preferences, and the macOS reduce-motion setting.
+- **It writes** only to a temp folder, which it deletes when the ask ends.
+- **It never uses the network** itself.
 
 It does nothing between asks: no polling. On Rex 1.1 and later, Rex keeps the
 card's plugin process running, at about 30 MB and no CPU. During an ask, the palette
