@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.2 (2026-12-31)
+
+With two Claude sessions asking at once, the ⌘ keys could follow the ask that
+was waiting, not the one on screen. Now one ask holds the keys at a time, and
+the others wait without opening a palette.
+
+- ⌘Y could close the palette and approve nothing. ⌘R could open the other
+  ask's review card, which then stayed open.
+- With a second device connected, ⌘Y for one ask could allow the other, if
+  that one was cancelled there within 2 seconds.
+- An ask keeps its turn while I type a deny note.
+- If a hook is killed outright, the next ask takes its turn once the killed
+  hook's palette is gone too.
+
+Update the Claude plugin and the Rex extension together.
+
 ## 0.2.1 (2026-12-24)
 
 - An ask that came while Rex was behind another app could vanish. The click

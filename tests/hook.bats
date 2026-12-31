@@ -619,6 +619,49 @@ subagent_push() { push | jq -c '. + {agent_id: "a1", agent_type: "general-purpos
   [ "$(cat "$FAKE_DIR/n")" = 2 ]
 }
 
+@test "busy: a card a key opened meanwhile is closed, not left behind" {
+  answer 0.05 '{"why":"busy","card_block":"block:card"}'
+  answer 0.05 '{"why":"cancelled"}'
+  run_hook "$(push)"
+  [ "$(decision)" = silent ]
+  [ "$(palettes)" = 2 ]
+  # Closed before the next palette, not at the end.
+  [ "$(grep -o 'block close block:card\|do rex_approve ' "$FAKE_DIR/calls" | sed -n 2p)" = 'block close block:card' ]
+}
+
+@test "busy: a dead hook's turn is reported, so it can't block the rest" {
+  mkdir "$FAKE_DIR/rex-approve.dead"
+  bash -c 'echo $$' > "$FAKE_DIR/rex-approve.dead/alive"   # gone already
+  answer 0.05 "{\"why\":\"busy\",\"holder\":\"$FAKE_DIR/rex-approve.dead/alive\"}"
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(decision)" = allow ]
+  [ "$(spec 1 | jq -r '.dead')" = '' ]
+  [ "$(spec 2 | jq -r '.dead')" = "$FAKE_DIR/rex-approve.dead/alive" ]
+}
+
+@test "busy: a live hook, or one that can't be told, keeps its turn" {
+  mkdir "$FAKE_DIR/rex-approve.live" "$FAKE_DIR/rex-approve.old"
+  echo "$$" > "$FAKE_DIR/rex-approve.live/alive"
+  : > "$FAKE_DIR/rex-approve.old/alive"                    # an older version of the hook
+  answer 0.05 "{\"why\":\"busy\",\"holder\":\"$FAKE_DIR/rex-approve.live/alive\"}"
+  answer 0.05 "{\"why\":\"busy\",\"holder\":\"$FAKE_DIR/rex-approve.old/alive\"}"
+  answer 0.05 '{"choice":"allow"}'
+  run_hook "$(push)"
+  [ "$(decision)" = allow ]
+  [ "$(spec 2 | jq -r '.dead')" = '' ]
+  [ "$(spec 3 | jq -r '.dead')" = '' ]
+}
+
+@test "busy: the alive file names the hook and its palette, so others can tell" {
+  answer 0.3 '{"why":"cancelled"}'
+  ( until [ -s "$FAKE_DIR/args-1.json" ]; do sleep 0.02; done; sleep 0.1
+    cat "$(jq -r '.spec | fromjson | .alive' "$FAKE_DIR/args-1.json")" > "$FAKE_DIR/alive_pid" ) 3>&- &
+  run_hook "$(push)"
+  wait
+  [[ "$(cat "$FAKE_DIR/alive_pid")" =~ ^[0-9]+\ [0-9]+$ ]]
+}
+
 @test "silent: the pane isn't asking, so no palette at all" {
   rm "$FAKE_DIR/asking"
   run_hook "$(push)"

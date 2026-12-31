@@ -51,8 +51,9 @@ local NOTE_TIMEOUT_S = 600
 
 local KEYS = { y = "allow", n = "deny", d = "deny_why", r = "review", g = "goto" }
 
--- The Claude ask whose palette is open now, if any. rex_approve sets it
--- for the life of its palette, and rex_approve_key reads it.
+-- The Claude ask whose turn it is, if any: its palette, or its deny note, is
+-- open. rex_approve sets it, and rex_approve_key answers it. A key can't tell
+-- which palette it was pressed in, so there is never more than one.
 local open_ask = nil
 
 -- The hook's temp folder, if a path from the spec is one of its files.
@@ -176,16 +177,21 @@ rex.action{
     local spec = rex.json.decode(args.spec)
     if not valid(spec) then return { why = "bad_spec" } end
 
+    -- Another Claude's turn: don't ask Rex, which could show this palette on a
+    -- device the other one isn't on, and don't take its keys. A hook killed
+    -- outright leaves its alive file, so say whose turn it is. The next try
+    -- names that hook in spec.dead if it and its palette are gone.
+    local other = live_ask()
+    if other and other.spec.alive ~= spec.dead then
+      return { why = "busy", holder = other.spec.alive }
+    end
+
     -- ctx is Claude's pane: the hook runs this from there.
     local mine = { spec = spec, session_id = ctx.session_id, block_id = ctx.block_id }
-    local before = live_ask()
     open_ask = mine
     local choice, why = rex.ui.pick{
       title = spec.title, placeholder = spec.placeholder, items = spec.items, timeout = spec.timeout,
     }
-    -- busy: the palette that is up keeps the keys. And a palette that ends late
-    -- never clears a newer one.
-    if open_ask == mine then open_ask = (why == "busy") and before or nil end
 
     -- A key closed the palette: its choice stands in for a picked row. Only
     -- for that close, not a later Esc or timeout.
@@ -201,6 +207,7 @@ rex.action{
     elseif choice == "review" and mine.card_block then
       result.choice = "review_open"
     elseif choice == "deny_why" then
+      mine.chosen = choice   -- still my turn, but the palette's keys are done
       local note, nwhy = rex.ui.input{
         title = "Deny, and tell Claude why", placeholder = "What should Claude do instead?",
         confirm = "Deny", timeout = NOTE_TIMEOUT_S,
@@ -215,6 +222,8 @@ rex.action{
       -- all of it"). shown: ⌘G already showed Claude's pane.
       result.choice, result.shown = choice, mine.shown == true
     end
+    -- A palette that ends late never clears a newer one.
+    if open_ask == mine then open_ask = nil end
     return result
   end,
 }

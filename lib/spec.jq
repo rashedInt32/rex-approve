@@ -7,6 +7,7 @@
 #   $timeout     seconds the palette waits             $retry     true after a too-fast answer
 #   $review      true if the review card can open      $card_input, $card_fifo   the card's files
 #   $alive       a file that exists while the hook waits for an answer
+#   $dead        the alive file of a killed hook that still holds the turn, or ""
 #   $session     the name of the Rex session that holds Claude's pane
 #   $slide       true if the review card should slide into place
 # $ask is "" for a subagent's ask, which Claude shows in its pane only after
@@ -69,6 +70,7 @@ def edges: sub("^ "; "␣") | sub(" $"; "␣");
     version: 1,
     ask: $ask,
     alive: $alive,
+    dead: $dead,
     allow: $ok,
     timeout: $timeout,
     card: (if $review then {input: $card_input, fifo: $card_fifo, slide: $slide} else null end),

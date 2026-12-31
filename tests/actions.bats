@@ -28,7 +28,13 @@ case_() { run lua tests/actions_test.lua "$1"; [ "$status" -eq 0 ] || { echo "$o
 @test "a spec from another version is refused"            { case_ a_spec_from_another_version_is_refused; }
 @test "a spec without an alive file is refused"           { case_ a_spec_without_an_alive_file_is_refused; }
 @test "a card block is always returned"                   { case_ a_card_block_is_always_returned; }
-@test "busy keeps the keys on the open palette"           { case_ busy_keeps_the_keys_on_the_open_palette; }
+@test "two asks: the key answers the one on screen"       { case_ two_asks_the_key_answers_the_one_on_screen; }
+@test "two asks: ⌘R opens the card of the one on screen"  { case_ two_asks_cmd_r_opens_the_card_of_the_one_on_screen; }
+@test "two asks: a key for one never allows the other"    { case_ two_asks_a_key_for_one_never_allows_the_other; }
+@test "two asks: the second gets the keys in its turn"    { case_ two_asks_the_second_gets_the_keys_in_its_turn; }
+@test "two asks: a note keeps its turn"                   { case_ two_asks_a_note_keeps_its_turn; }
+@test "a dead hook's ask gives up its turn"               { case_ a_dead_hooks_ask_gives_up_its_turn; }
+@test "busy with another palette keeps nothing"           { case_ busy_with_another_palette_keeps_nothing; }
 @test "deny with a note"                                  { case_ deny_with_a_note; }
 @test "deny with a note, then Esc"                        { case_ deny_with_a_note_then_esc; }
 @test "a bad spec is refused"                             { case_ a_bad_spec_is_refused; }

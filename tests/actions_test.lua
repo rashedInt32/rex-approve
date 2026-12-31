@@ -26,6 +26,10 @@ local ALIVE = HOOK_DIR .. "/alive"
 local function hook_lives(yes)
   if yes then io.open(ALIVE, "w"):close() else os.remove(ALIVE) end
 end
+-- Another Claude session's hook, waiting too.
+local HOOK2_DIR = HOOK_DIR .. "b"
+os.execute("mkdir -p '" .. HOOK2_DIR .. "'")
+io.open(HOOK2_DIR .. "/alive", "w"):close()
 
 -- opts.blocks: a Rex with block plugins, 1.1 and later.
 local function world(opts)
@@ -70,6 +74,9 @@ local CLAUDE = { session_id = "session:claude", block_id = "block:claude", origi
 local ME = { session_id = "session:mine", client_id = "client:mac", origin = "key" }
 local CARD_FILES = { input = HOOK_DIR .. "/input.json", fifo = HOOK_DIR .. "/answer" }
 
+local HOOK2 = { alive = HOOK2_DIR .. "/alive",
+                card = { input = HOOK2_DIR .. "/input.json", fifo = HOOK2_DIR .. "/answer" } }
+
 -- A palette spec, as the hook would send it. Returns the string the fake
 -- rex.json.decode turns back into it.
 local function spec(w, opts)
@@ -78,7 +85,7 @@ local function spec(w, opts)
   if opts.card == false then card = nil elseif opts.card then card = opts.card end
   w.count = (w.count or 0) + 1
   local key = "spec-" .. w.count
-  w.specs[key] = { version = opts.version or 1, ask = ASK, alive = ALIVE, title = "Claude asks: Bash",
+  w.specs[key] = { version = opts.version or 1, ask = ASK, alive = opts.alive or ALIVE, dead = opts.dead, title = "Claude asks: Bash",
                    timeout = 60, items = { { id = "row_0" }, { id = "deny" } },
                    allow = opts.allow ~= false, card = card }
   return key
@@ -90,6 +97,17 @@ local function open(w, key)
   local _, ask = coroutine.resume(co, CLAUDE, { spec = key })
   assert(ask and ask.kind == "pick", "the palette should be open")
   return co
+end
+
+-- Start rex_approve for the second session's hook. Returns its result if it
+-- gave up at once, else nil and the coroutine, paused in a palette of its own.
+local function second(w, opts)
+  opts = opts or {}
+  opts.alive, opts.card = HOOK2.alive, HOOK2.card
+  local co = coroutine.create(w.actions.rex_approve.run)
+  local _, r = coroutine.resume(co, CLAUDE, { spec = spec(w, opts) })
+  if coroutine.status(co) == "dead" then return r end
+  return nil, co
 end
 
 -- End the palette (or input) with these results. Returns what the action returned.
@@ -267,7 +285,8 @@ end
 CASES.a_late_palette_does_not_clear_a_newer_one = function()
   local w = world()
   local old = open(w, spec(w))
-  local new = open(w, spec(w))
+  hook_lives(false)               -- its hook ended first
+  local _, new = second(w)
   close(old, nil, "cancelled")    -- the old one ends after the new one opened
   press(w, "y")
   eq(close(new, nil, "cancelled").choice, "allow", "the new palette still has the keys")
@@ -291,13 +310,84 @@ CASES.a_card_block_is_always_returned = function()
   eq(r.card_block, "block:card", "card block, so the hook can close it")
 end
 
-CASES.busy_keeps_the_keys_on_the_open_palette = function()
+-- Two sessions ask at once. The second one's hook tries again every 2 s, and
+-- Rex may show its palette on another device. Neither may take the keys.
+CASES.two_asks_the_key_answers_the_one_on_screen = function()
   local w = world()
   local a = open(w, spec(w))
-  local b = open(w, spec(w))
-  eq(close(b, nil, "busy").why, "busy", "second palette")
+  local rb, b = second(w)
   press(w, "y")
-  eq(close(a, nil, "cancelled").choice, "allow", "first palette got the key")
+  local ra = close(a, nil, "cancelled")
+  rb = rb or close(b, nil, "busy")
+  eq(ra.choice, "allow", "the ask on screen")
+  eq(rb.choice, nil, "the ask that waits")
+  eq(rb.why, "busy", "the ask that waits")
+end
+
+CASES.two_asks_cmd_r_opens_the_card_of_the_one_on_screen = function()
+  local w = world()
+  local a = open(w, spec(w))
+  local rb, b = second(w)
+  press(w, "r")
+  rb = rb or close(b, nil, "busy")
+  eq(#w.layers, 1, "floats opened")
+  local cmd = w.layers[1].layout.options.command
+  eq(cmd[#cmd - 1], CARD_FILES.input, "whose request the card shows")
+  eq(close(a, nil, "cancelled").choice, "review_open", "the ask on screen")
+  eq(rb.card_block, nil, "a card for the ask that waits")
+end
+
+CASES.two_asks_a_key_for_one_never_allows_the_other = function()
+  local w = world()
+  local a = open(w, spec(w))              -- on the Mac
+  local rb, b = second(w)                 -- on a phone that joined later
+  press(w, "y")                           -- on the Mac
+  close(a, nil, "cancelled")
+  rb = rb or close(b, nil, "cancelled")   -- Esc on the phone, right after
+  eq(rb.choice, nil, "the other ask")
+end
+
+CASES.two_asks_the_second_gets_the_keys_in_its_turn = function()
+  local w = world()
+  local a = open(w, spec(w))
+  second(w)
+  close(a, "deny")
+  local r, b = second(w)
+  eq(r, nil, "gave up")
+  press(w, "y")
+  eq(close(b, nil, "cancelled").choice, "allow", "choice")
+end
+
+CASES.two_asks_a_note_keeps_its_turn = function()
+  local w = world()
+  local a = open(w, spec(w))
+  coroutine.resume(a, "deny_why")         -- now I'm typing the note
+  local r = second(w)
+  eq(r and r.why, "busy", "the ask that waits")
+  press(w, "r")
+  eq(#w.layers, 0, "a key while I type the note")
+  eq(close(a, "use a branch").message, "use a branch", "message")
+  eq(w.actions.rex_approve_check.run({}, {}).ask_open, false, "ask_open")
+end
+
+-- A hook killed outright leaves its alive file. The next hook is told whose
+-- turn it is, and says so if that hook is dead.
+CASES.a_dead_hooks_ask_gives_up_its_turn = function()
+  local w = world()
+  open(w, spec(w))
+  local r = second(w)
+  eq(r and r.holder, ALIVE, "holder")
+  eq(second(w, { dead = "/tmp/rex-approve.other/alive" }).why, "busy", "some other hook is dead")
+  local none, b = second(w, { dead = ALIVE })
+  eq(none, nil, "gave up")
+  press(w, "y")
+  eq(close(b, nil, "cancelled").choice, "allow", "choice")
+end
+
+CASES.busy_with_another_palette_keeps_nothing = function()
+  local w = world()
+  eq(close(open(w, spec(w)), nil, "busy").why, "busy", "why")
+  eq(w.actions.rex_approve_check.run({}, {}).ask_open, false, "ask_open")
 end
 
 CASES.deny_with_a_note = function()
@@ -406,6 +496,6 @@ if not CASES[name] then
   os.exit(2)
 end
 local ok, err = pcall(CASES[name])
-os.execute("rm -rf '" .. HOOK_DIR .. "'")
+os.execute("rm -rf '" .. HOOK_DIR .. "' '" .. HOOK2_DIR .. "'")
 print((ok and "ok   " or "FAIL ") .. name .. (ok and "" or ("  " .. tostring(err))))
 os.exit(ok and 0 or 1)

@@ -219,19 +219,24 @@ fi
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/rex-approve.XXXXXX") || exit 0
 palette_pid='' watcher_pid='' reader_pid='' card_block=''
+drop_card() {   # gone already if the card answered
+  [ -n "$card_block" ] && "$REX" block close "$card_block" >/dev/null 2>&1
+  card_block=''
+}
 cleanup() {
   [ -n "$palette_pid" ] && kill "$palette_pid" 2>/dev/null
   [ -n "$watcher_pid" ] && kill "$watcher_pid" 2>/dev/null
   [ -n "$reader_pid" ] && kill "$reader_pid" 2>/dev/null
-  [ -n "$card_block" ] && "$REX" block close "$card_block" >/dev/null 2>&1
+  drop_card
   rm -rf "$tmp"
 }
 trap cleanup EXIT
 trap 'exit 0' TERM INT HUP
 
 # While this file exists, this hook is waiting for an answer. Rex's ⌘ keys act
-# only on a palette whose hook is still alive (init.lua).
-: > "$tmp/alive"
+# only on a palette whose hook is still alive (init.lua). It holds the
+# process IDs of this hook and of its palette, for holder_dead.
+echo "$$" > "$tmp/alive"
 
 pane=$("$REX" block call -b "$REX_BLOCK" title 2>/dev/null | jq -r '.title // empty' 2>/dev/null)
 
@@ -271,7 +276,7 @@ spec_for() { # <retry: true|false>
     --arg pane "$pane" --arg label "$label" --arg session "$session" --argjson ask "$ask" \
     --argjson em "$ROW_EM" --argjson maxrows "$MAXROWS" \
     --argjson timeout "$PICK_TIMEOUT" --argjson retry "$1" --argjson review "$review" \
-    --argjson slide "$slide" \
+    --argjson slide "$slide" --arg dead "$dead" \
     --arg card_input "$tmp/input.json" --arg card_fifo "$tmp/answer" --arg alive "$tmp/alive" 2>/dev/null
 }
 
@@ -315,8 +320,7 @@ await_card() {
   wait_watched "$reader_pid" "$card_block"
   kill "$reader_pid" 2>/dev/null
   reader_pid=''
-  "$REX" block close "$card_block" >/dev/null 2>&1   # gone already if the card answered
-  card_block=''
+  drop_card
   case "$(jq -r '.choice // empty' "$tmp/card.json" 2>/dev/null)" in
     allow) emit_allow ;;
     deny)
@@ -379,7 +383,22 @@ review_card() {
   [ -n "$block" ] && await_card "$block"
 }
 
-retry=false
+# Is the hook with this alive file gone, and its palette too? A hook killed
+# outright can't remove its folder, and must not hold the turn for good. But
+# its palette may outlive it, and while that is up its keys are its own.
+# Unsure reads as alive.
+holder_dead() { # <alive file>
+  local pid pids
+  pids=$(cat "$1" 2>/dev/null)
+  [ -n "$pids" ] || return 1
+  for pid in $pids; do
+    case $pid in *[!0-9]*) return 1 ;; esac
+    kill -0 "$pid" 2>/dev/null && return 1
+  done
+  return 0
+}
+
+retry=false dead=''
 while still_asking; do
   spec_for "$retry" > "$tmp/spec.json"
   [ -s "$tmp/spec.json" ] || exit 0
@@ -390,17 +409,27 @@ while still_asking; do
   t0=$(now_ms)
   "$REX" do rex_approve --args "@$tmp/args.json" --json > "$tmp/out.json" 2>/dev/null 9>&- &
   palette_pid=$!
+  echo "$$ $palette_pid" > "$tmp/alive"
   wait_watched "$palette_pid"
   palette_pid=''
   t1=$(now_ms)
 
-  # A card ⌘R opened. Cleanup closes it whatever happens next.
+  # A card ⌘R opened. Cleanup closes it whatever happens next, and it closes
+  # now if the palette ended some other way.
   card_block=$(jq -r '.card_block // empty' "$tmp/out.json" 2>/dev/null)
   why=$(jq -r '.why // empty' "$tmp/out.json" 2>/dev/null)
   choice=$(jq -r '.choice // empty' "$tmp/out.json" 2>/dev/null)
+  [ "$choice" = review_open ] || drop_card
 
-  # Another palette is open, maybe another Claude's. Wait for my turn.
-  if [ "$why" = busy ]; then sleep "$BUSY_S"; continue; fi
+  # Another palette is open, maybe another Claude's. Wait for my turn. If the
+  # Claude ask that holds it has lost its hook, the next try says so.
+  if [ "$why" = busy ]; then
+    holder=$(jq -r '.holder // empty' "$tmp/out.json" 2>/dev/null)
+    dead=''
+    [ -n "$holder" ] && holder_dead "$holder" && dead=$holder
+    sleep "$BUSY_S"
+    continue
+  fi
 
   # The palette opened with Rex behind another app, and closed as Rex came to
   # the front. The click that brings Rex forward also lands outside the
